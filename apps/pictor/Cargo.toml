@@ -1,0 +1,15 @@
+[package]
+name = "pictor"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+gtk4 = { version = "0.11", features = ["v4_12"] }
+glib = "0.22"
+libadwaita = { version = "0.9", features = ["v1_4"] }
+gstreamer = "0.25"
+sirius-video-client = { path = "../../crates/video-client" }
+sirius-video-protocol = { path = "../../crates/video-protocol" }

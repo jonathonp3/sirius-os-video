@@ -1,0 +1,19 @@
+[package]
+name = "sirius-video-engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "sirius-video"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+gstreamer = "0.25"
+gstreamer-pbutils = "0.25"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sirius-video-protocol = { path = "../video-protocol" }

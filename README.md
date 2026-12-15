@@ -1,0 +1,87 @@
+# Sirius OS Video — Pictor
+
+A local video player built on the same architecture as Sirius OS Audio.
+
+- **Pictor** — GTK4 + libadwaita client
+- **sirius-video** — headless Rust playback daemon
+- **sirius-video-protocol** — shared JSON-RPC types
+- **sirius-video-client** — shared Rust client
+
+Playback is owned by the daemon. Video frames are sent to the client over
+GStreamer's `intervideosink` / `intervideosrc` bridge, so the GTK client only
+renders the frames and provides controls. The engine stays UI-independent.
+
+## Current first slice
+
+Implemented:
+
+- Engine daemon over Unix-socket JSON-RPC
+- Open local media file
+- Play, pause, stop, seek, volume
+- Audio and subtitle stream selection
+- Media information: video/audio codec, resolution, duration, bitrate
+- GTK Pictor window with embedded `gtk4paintablesink` video surface
+- Open files / open folder with a simple playlist list
+- Playlist row click to play
+
+Not yet in this first slice:
+
+- Full library indexing and persistent playlists
+- Save/rename/import/export playlists
+- Audio-device picker
+- Settings and About
+- Fullscreen, resume position, subtitle styling
+- Tray integration and MPRIS
+- AppImage packaging
+
+## Build dependencies (Fedora)
+
+```bash
+sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \
+  gstreamer1-plugins-bad-free gstreamer1-plugins-good \
+  gstreamer1-plugin-gtk4 gtk4-devel libadwaita-devel
+```
+
+The `gstreamer1-plugin-gtk4` package provides `gtk4paintablesink`.
+`gstreamer1-plugins-bad-free` provides `intervideosink` / `intervideosrc`.
+
+## Build
+
+```bash
+cargo build --release -p pictor -p sirius-video-engine
+```
+
+## Run
+
+Start the daemon:
+
+```bash
+./target/release/sirius-video
+```
+
+Start the client in another terminal:
+
+```bash
+./target/release/pictor
+```
+
+Use a custom socket:
+
+```bash
+./target/release/sirius-video --socket /tmp/sirius-video.sock
+SIRIUS_VIDEO_SOCKET=/tmp/sirius-video.sock ./target/release/pictor
+```
+
+The default socket is:
+
+```text
+$XDG_RUNTIME_DIR/sirius-video.sock
+```
+
+## Next
+
+1. Persistent playlist save/rename and directory browser
+2. Audio-device picker and full stream labels
+3. Settings/About
+4. Resume position, fullscreen, MPRIS and tray
+5. AppImage release pipeline

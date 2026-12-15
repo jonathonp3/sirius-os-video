@@ -1,0 +1,5 @@
+/target
+/dist
+*.AppImage
+*.zsync
+*.AppImage.sha256
