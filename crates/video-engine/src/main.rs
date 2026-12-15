@@ -36,6 +36,22 @@ impl Player {
         let gdp_pay = gst::ElementFactory::make("gdppay")
             .build()
             .context("creating GDP payloader; install gstreamer1-plugins-bad-free")?;
+        // gdppay cannot serialize GStreamer TOC events. MKV files with
+        // chapters emit one, which makes gdpdepay fail and stops the video.
+        // Chapters are not used by Pictor, so drop TOC events before GDP.
+        if let Some(gdp_sink) = gdp_pay.static_pad("sink") {
+            gdp_sink.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, |_, info| {
+                if let Some(gst::PadProbeData::Event(event)) = &info.data {
+                    if matches!(
+                        event.type_(),
+                        gst::EventType::Toc | gst::EventType::TocSelect
+                    ) {
+                        return gst::PadProbeReturn::Drop;
+                    }
+                }
+                gst::PadProbeReturn::Ok
+            });
+        }
         let video_bin = gst::Bin::new();
         video_bin.add_many([&gdp_pay, &video_sink])?;
         gdp_pay.link(&video_sink)?;
