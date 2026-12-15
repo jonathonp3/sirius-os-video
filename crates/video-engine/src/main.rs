@@ -251,9 +251,18 @@ fn main() -> Result<()> {
     }
     let listener =
         UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
+    let store = Store::open(&db)?;
+    let saved_volume = store
+        .setting("volume")?
+        .and_then(|value| value.parse::<f64>().ok())
+        .unwrap_or(0.8);
+    let player = Player::new()?;
+    player
+        .playbin
+        .set_property("volume", saved_volume.clamp(0.0, 1.0));
     let server = Arc::new(Server {
-        player: Arc::new(Mutex::new(Player::new()?)),
-        store: Arc::new(Mutex::new(Store::open(&db)?)),
+        player: Arc::new(Mutex::new(player)),
+        store: Arc::new(Mutex::new(store)),
         last_resume: Arc::new(Mutex::new(Instant::now() - Duration::from_secs(10))),
         stop: Arc::new(AtomicBool::new(false)),
     });
@@ -368,9 +377,9 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
         }
         "player.volume" => {
             let params: VolumeParams = serde_json::from_value(params.clone())?;
-            player
-                .playbin
-                .set_property("volume", params.volume.clamp(0.0, 1.0));
+            let volume = params.volume.clamp(0.0, 1.0);
+            player.playbin.set_property("volume", volume);
+            store.set_setting("volume", &volume.to_string())?;
             serde_json::to_value(OkResult { ok: true })?
         }
         "player.state" => {

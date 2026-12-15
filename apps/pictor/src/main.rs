@@ -1,7 +1,7 @@
 use gtk4 as gtk;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -56,12 +56,93 @@ fn build_ui(app: &adw::Application) {
         }
     };
 
+    let (window_width, window_height) = load_window_size().unwrap_or((1180, 760));
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Pictor")
-        .default_width(1180)
-        .default_height(760)
+        .default_width(window_width)
+        .default_height(window_height)
         .build();
+    window.set_size_request(900, 600);
+
+    let shortcut_client = client.clone();
+    let shortcut_window = window.clone();
+    let shortcuts = gtk::EventControllerKey::new();
+    shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
+    shortcuts.connect_key_pressed(move |_, key, _, _| match key {
+        gtk::gdk::Key::space => {
+            let state = shortcut_client
+                .call::<PlayerState>("player.state", &EmptyParams {})
+                .ok();
+            let method = if state.as_ref().is_some_and(|state| state.state == "playing") {
+                "player.pause"
+            } else {
+                "player.play"
+            };
+            let _ = shortcut_client.call::<OkResult>(method, &EmptyParams {});
+            glib::Propagation::Stop
+        }
+        gtk::gdk::Key::Left => {
+            if let Ok(state) = shortcut_client.call::<PlayerState>("player.state", &EmptyParams {})
+            {
+                let _ = shortcut_client.call::<OkResult>(
+                    "player.seek",
+                    &SeekParams {
+                        position_ms: (state.position_ms - 5000).max(0),
+                    },
+                );
+            }
+            glib::Propagation::Stop
+        }
+        gtk::gdk::Key::Right => {
+            if let Ok(state) = shortcut_client.call::<PlayerState>("player.state", &EmptyParams {})
+            {
+                let target = if state.duration_ms > 0 {
+                    (state.position_ms + 5000).min(state.duration_ms)
+                } else {
+                    state.position_ms + 5000
+                };
+                let _ = shortcut_client.call::<OkResult>(
+                    "player.seek",
+                    &SeekParams {
+                        position_ms: target,
+                    },
+                );
+            }
+            glib::Propagation::Stop
+        }
+        gtk::gdk::Key::F11 => {
+            if shortcut_window.is_fullscreen() {
+                shortcut_window.unfullscreen();
+            } else {
+                shortcut_window.fullscreen();
+            }
+            glib::Propagation::Stop
+        }
+        gtk::gdk::Key::Escape => {
+            if shortcut_window.is_fullscreen() {
+                shortcut_window.unfullscreen();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        }
+        _ => glib::Propagation::Proceed,
+    });
+    window.add_controller(shortcuts);
+    let saved_size = Rc::new(RefCell::new(Some((window.width(), window.height()))));
+    let size_window = window.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        if size_window.is_maximized() || size_window.is_fullscreen() {
+            return ControlFlow::Continue;
+        }
+        let size = (size_window.width(), size_window.height());
+        if size.0 >= 900 && size.1 >= 600 && *saved_size.borrow() != Some(size) {
+            *saved_size.borrow_mut() = Some(size);
+            save_window_size(size.0, size.1);
+        }
+        ControlFlow::Continue
+    });
 
     let header_bar = adw::HeaderBar::new();
     let header_title = gtk::Label::new(Some("Nothing playing"));
@@ -265,6 +346,12 @@ fn wire_library(ui: &Rc<Ui>, button: &gtk::Button) {
 }
 
 fn wire_devices(ui: &Rc<Ui>) {
+    if let Ok(state) = ui
+        .client
+        .call::<PlayerState>("player.state", &EmptyParams {})
+    {
+        ui.volume.set_value(state.volume);
+    }
     if let Ok(result) = ui
         .client
         .call::<PlayerDevicesResult>("player.devices", &EmptyParams {})
@@ -538,6 +625,39 @@ fn is_media(path: &std::path::Path) -> bool {
             | "opus"
             | "wav"
     )
+}
+
+fn window_config_path() -> PathBuf {
+    if let Ok(config) = std::env::var("XDG_CONFIG_HOME") {
+        return PathBuf::from(config).join("sirius-os-video/window.json");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join(".config/sirius-os-video/window.json");
+    }
+    PathBuf::from("video-window.json")
+}
+
+fn load_window_size() -> Option<(i32, i32)> {
+    let text = std::fs::read_to_string(window_config_path()).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let width = value.get("width")?.as_i64()? as i32;
+    let height = value.get("height")?.as_i64()? as i32;
+    if width >= 900 && height >= 600 {
+        Some((width, height))
+    } else {
+        None
+    }
+}
+
+fn save_window_size(width: i32, height: i32) {
+    let path = window_config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(
+        path,
+        serde_json::json!({ "width": width, "height": height }).to_string(),
+    );
 }
 
 fn show_error(message: &str) {

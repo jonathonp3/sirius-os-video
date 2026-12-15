@@ -28,7 +28,8 @@ Implemented:
 - Media information: video/audio codec, resolution, duration, bitrate
 - Resume positions stored per media path
 - GTK Pictor window with embedded `gtk4paintablesink` video surface
-- Fullscreen and About
+- Fullscreen, About, keyboard transport shortcuts and window-size persistence
+- Volume persistence
 
 Still to do:
 
