@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Pictor
+GenericName=Video Player
+Comment=Play local videos and music from the Sirius Video library
+Exec=pictor
+Icon=org.siriusos.Pictor
+Terminal=false
+StartupNotify=true
+StartupWMClass=org.siriusos.Pictor
+Categories=AudioVideo;Video;Player;
+Keywords=video;player;movie;media;playlist;subtitle;

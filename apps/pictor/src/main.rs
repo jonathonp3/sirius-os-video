@@ -143,6 +143,12 @@ fn build_ui(app: &adw::Application) {
         ControlFlow::Continue
     });
 
+    let close_client = client.clone();
+    window.connect_close_request(move |_| {
+        let _: Result<OkResult, _> = close_client.call("system.shutdown", &EmptyParams {});
+        glib::Propagation::Proceed
+    });
+
     let header_bar = adw::HeaderBar::new();
     let header_title = gtk::Label::new(Some("Nothing playing"));
     header_title.add_css_class("title");

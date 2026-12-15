@@ -1,0 +1,58 @@
+name: Pictor AppImage
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/pictor/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/pictor-appimage.yml'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev pkg-config \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgstreamer-plugins-bad1.0-dev gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-good gstreamer1.0-libav zsync git curl \
+            build-essential libxkbcommon-dev libwayland-dev libx11-dev \
+            libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build GTK4 GStreamer sink plugin
+        run: |
+          cargo install cargo-c --locked
+          git clone --depth 1 --branch 0.15.2 https://gitlab.freedesktop.org/gstreamer/gst-plugins-rs.git /tmp/gst-plugins-rs
+          cd /tmp/gst-plugins-rs
+          cargo cinstall -p gst-plugin-gtk4 --prefix /usr/local --libdir /usr/local/lib/x86_64-linux-gnu
+      - run: cargo build --release --locked -p pictor -p sirius-video-engine
+      - run: bash apps/pictor/packaging/package-appimage.sh
+      - run: |
+          cd dist
+          for image in Pictor-*.AppImage; do sha256sum "$image" > "$image.sha256"; done
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          files: |
+            dist/Pictor-*.AppImage
+            dist/Pictor-*.AppImage.zsync
+            dist/Pictor-*.AppImage.sha256
+          overwrite_files: true
+      - name: Prune older Pictor assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          for asset in $(gh release view latest --json assets --jq '.assets[].name'); do
+            case "$asset" in
+              "Pictor-${VERSION}.AppImage"|"Pictor-${VERSION}.AppImage.zsync"|"Pictor-${VERSION}.AppImage.sha256") ;;
+              Pictor-*.AppImage|Pictor-*.AppImage.*) gh release delete-asset latest "$asset" -y || true ;;
+            esac
+          done

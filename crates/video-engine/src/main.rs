@@ -215,15 +215,17 @@ fn main() -> Result<()> {
         println!("sirius-video {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    gst::init()?;
-    let mut socket =
-        PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
-            .join("sirius-video.sock");
-    if let Some(index) = args.iter().position(|arg| arg == "--socket") {
-        if let Some(path) = args.get(index + 1) {
-            socket = PathBuf::from(path);
-        }
+    let socket_arg = args.iter().position(|arg| arg == "--socket")
+        .and_then(|index| args.get(index + 1)).map(PathBuf::from);
+    if args.iter().any(|arg| arg == "--ping") {
+        let socket = socket_arg.unwrap_or_else(|| PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into())).join("sirius-video.sock"));
+        std::process::exit(if UnixStream::connect(&socket).is_ok() { 0 } else { 1 });
     }
+    gst::init()?;
+    let mut socket = socket_arg.unwrap_or_else(|| {
+        PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
+            .join("sirius-video.sock")
+    });
     let data_dir = if let Ok(home) = std::env::var("XDG_DATA_HOME") {
         PathBuf::from(home).join("sirius-os-video")
     } else if let Ok(home) = std::env::var("HOME") {
