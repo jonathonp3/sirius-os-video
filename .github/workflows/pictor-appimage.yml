@@ -33,7 +33,9 @@ jobs:
           cd /tmp/gst-plugins-rs
           cargo cinstall -p gst-plugin-gtk4 --prefix "$RUNNER_TEMP/gst-plugin"
           sudo mkdir -p /usr/local/lib/x86_64-linux-gnu/gstreamer-1.0
-          sudo cp "$RUNNER_TEMP/gst-plugin/lib/gstreamer-1.0/libgstgtk4.so" /usr/local/lib/x86_64-linux-gnu/gstreamer-1.0/
+          PLUGIN=$(find "$RUNNER_TEMP/gst-plugin" -name libgstgtk4.so | head -1)
+          test -n "$PLUGIN"
+          sudo cp "$PLUGIN" /usr/local/lib/x86_64-linux-gnu/gstreamer-1.0/
       - run: cargo build --release --locked -p pictor -p sirius-video-engine
       - run: bash apps/pictor/packaging/package-appimage.sh
       - run: |
