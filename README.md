@@ -11,28 +11,32 @@ Playback is owned by the daemon. Video frames are sent to the client over
 GStreamer's `intervideosink` / `intervideosrc` bridge, so the GTK client only
 renders the frames and provides controls. The engine stays UI-independent.
 
-## Current first slice
+## Stage 2
 
 Implemented:
 
 - Engine daemon over Unix-socket JSON-RPC
-- Open local media file
+- Persistent SQLite library roots, playlists and settings
+- Directory browser with folder roots and media filtering
+- Playlist create/rename/delete/import/export/add/remove/reorder in the engine
+- Right-click add selected files to a playlist
+- Ctrl/Shift-click and Shift+Arrow multi-selection
+- Open local media files and folders
 - Play, pause, stop, seek, volume
 - Audio and subtitle stream selection
-- Media information: video/audio codec, resolution, duration, bitrate
-- GTK Pictor window with embedded `gtk4paintablesink` video surface
-- Open files / open folder with a simple playlist list
-- Playlist row click to play
-
-Not yet in this first slice:
-
-- Full library indexing and persistent playlists
-- Save/rename/import/export playlists
 - Audio-device picker
-- Settings and About
-- Fullscreen, resume position, subtitle styling
+- Media information: video/audio codec, resolution, duration, bitrate
+- Resume positions stored per media path
+- GTK Pictor window with embedded `gtk4paintablesink` video surface
+- Fullscreen and About
+
+Still to do:
+
+- Settings dialog and window-size persistence
+- Full playlist remove/reorder UI in the Library window
+- Subtitle language labels and external subtitle files
 - Tray integration and MPRIS
-- AppImage packaging
+- AppImage packaging and release pipeline
 
 ## Build dependencies (Fedora)
 

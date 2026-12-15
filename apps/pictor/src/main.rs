@@ -1,5 +1,6 @@
 use gtk4 as gtk;
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -23,6 +24,7 @@ struct Ui {
     volume: gtk::Scale,
     audio: gtk::ComboBoxText,
     subtitle: gtk::ComboBoxText,
+    device: gtk::DropDown,
     info: gtk::Label,
     playlist: gtk::ListBox,
     status: gtk::Label,
@@ -66,11 +68,15 @@ fn build_ui(app: &adw::Application) {
     header_title.add_css_class("title");
     header_bar.set_title_widget(Some(&header_title));
     let open_files = gtk::Button::with_label("Open files");
-    let open_folder = gtk::Button::with_label("Open folder");
+    let library_button = gtk::Button::with_label("Library");
     let stop = gtk::Button::with_label("Stop");
+    let fullscreen = gtk::Button::with_label("Fullscreen");
+    let about = gtk::Button::with_label("About");
     header_bar.pack_start(&open_files);
-    header_bar.pack_start(&open_folder);
+    header_bar.pack_start(&library_button);
     header_bar.pack_start(&stop);
+    header_bar.pack_end(&about);
+    header_bar.pack_end(&fullscreen);
 
     let video = gtk::Picture::new();
     video.set_content_fit(gtk::ContentFit::Contain);
@@ -144,6 +150,9 @@ fn build_ui(app: &adw::Application) {
     tracks.append(&audio);
     tracks.append(&gtk::Label::new(Some("Subtitles")));
     tracks.append(&subtitle);
+    let device = gtk::DropDown::from_strings(&["System default"]);
+    tracks.append(&gtk::Label::new(Some("Output")));
+    tracks.append(&device);
     let info = gtk::Label::new(Some("No media loaded"));
     info.set_xalign(0.0);
     info.set_wrap(true);
@@ -192,15 +201,28 @@ fn build_ui(app: &adw::Application) {
         volume,
         audio,
         subtitle,
+        device: device.clone(),
         info,
         playlist,
         status,
         inhibit: Rc::new(RefCell::new(false)),
     });
 
-    wire_open(&ui, &open_files, &open_folder);
+    wire_open(&ui, &open_files);
     wire_transport(&ui, &play_button, &stop, &progress);
     wire_tracks(&ui);
+    wire_library(&ui, &library_button);
+    wire_devices(&ui);
+    let fullscreen_window = window.clone();
+    fullscreen.connect_clicked(move |_| {
+        if fullscreen_window.is_fullscreen() {
+            fullscreen_window.unfullscreen();
+        } else {
+            fullscreen_window.fullscreen();
+        }
+    });
+    let about_parent = window.clone();
+    about.connect_clicked(move |_| show_about(&about_parent));
     let poll_ui = ui.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
         poll(&poll_ui);
@@ -209,7 +231,7 @@ fn build_ui(app: &adw::Application) {
     window.present();
 }
 
-fn wire_open(ui: &Rc<Ui>, open_files: &gtk::Button, open_folder: &gtk::Button) {
+fn wire_open(ui: &Rc<Ui>, open_files: &gtk::Button) {
     let u = ui.clone();
     open_files.connect_clicked(move |_| {
         let dialog = gtk::FileDialog::new();
@@ -235,33 +257,61 @@ fn wire_open(ui: &Rc<Ui>, open_files: &gtk::Button, open_folder: &gtk::Button) {
             }
         });
     });
+}
+
+fn wire_library(ui: &Rc<Ui>, button: &gtk::Button) {
     let u = ui.clone();
-    open_folder.connect_clicked(move |_| {
-        let dialog = gtk::FileDialog::new();
-        dialog.set_title("Open folder");
-        dialog.set_modal(true);
-        let parent = u.window.clone();
-        let ui = u.clone();
-        dialog.select_folder(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
-            let Ok(file) = result else { return };
-            let Some(folder) = file.path() else { return };
-            let Ok(entries) = std::fs::read_dir(folder) else {
-                return;
-            };
-            let mut paths: Vec<PathBuf> = entries
-                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                .filter(|path| path.is_file() && is_media(path))
-                .collect();
-            paths.sort();
-            let first = paths.first().cloned();
-            for path in paths {
-                ui.playlist.append(&track_row(&ui, &path));
-            }
-            if let Some(path) = first {
-                open_file(&ui, &path);
-            }
-        });
+    button.connect_clicked(move |_| open_library_window(&u));
+}
+
+fn wire_devices(ui: &Rc<Ui>) {
+    if let Ok(result) = ui
+        .client
+        .call::<PlayerDevicesResult>("player.devices", &EmptyParams {})
+    {
+        let names: Vec<String> = result
+            .devices
+            .iter()
+            .map(|device| device.name.clone())
+            .collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let model = gtk::StringList::new(&refs);
+        ui.device.set_model(Some(&model));
+        ui.device.set_selected(0);
+    }
+    let u = ui.clone();
+    ui.device.connect_selected_notify(move |drop| {
+        let index = drop.selected() as i64;
+        let _: Result<OkResult, _> = u
+            .client
+            .call("player.set_device", &SetDeviceParams { index });
     });
+}
+
+fn show_about(parent: &adw::ApplicationWindow) {
+    let window = gtk::Window::builder()
+        .title("About Pictor")
+        .transient_for(parent)
+        .default_width(420)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(24);
+    content.set_margin_bottom(24);
+    content.set_margin_start(24);
+    content.set_margin_end(24);
+    let title = gtk::Label::new(Some("Pictor"));
+    title.add_css_class("title-1");
+    let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
+    let comment = gtk::Label::new(Some(
+        "Local video player for Sirius OS\nPowered by Rust, GTK4 and GStreamer",
+    ));
+    comment.set_wrap(true);
+    comment.add_css_class("dim-label");
+    content.append(&title);
+    content.append(&version);
+    content.append(&comment);
+    window.set_child(Some(&content));
+    window.present();
 }
 
 fn wire_transport(
@@ -502,5 +552,801 @@ fn show_error(message: &str) {
     label.set_margin_start(24);
     label.set_margin_end(24);
     window.set_child(Some(&label));
+    window.present();
+}
+
+#[derive(Clone)]
+enum LibraryMode {
+    Directory(PathBuf),
+    Playlist(i64, String),
+}
+
+struct LibraryState {
+    mode: LibraryMode,
+    selected: HashSet<String>,
+    anchor: Option<String>,
+    order: Vec<String>,
+    entry_ids: HashMap<String, i64>,
+    playlists: Vec<PlaylistSummary>,
+}
+
+fn refresh_library_roots(
+    ui: &Rc<Ui>,
+    roots_list: &gtk::ListBox,
+    state: &Rc<RefCell<LibraryState>>,
+    content: &gtk::ListBox,
+    label: &gtk::Label,
+    status: &gtk::Label,
+    playlists_list: &gtk::ListBox,
+) {
+    clear_list(roots_list);
+    let result = ui
+        .client
+        .call::<LibraryRootsResult>("library.roots", &EmptyParams {});
+    if let Ok(result) = result {
+        for root in result.roots {
+            let row = gtk::ListBoxRow::new();
+            let name = gtk::Label::new(Some(&root.name));
+            name.set_xalign(0.0);
+            row.set_child(Some(&name));
+            let path = root.path.clone();
+            let click = gtk::GestureClick::new();
+            let ui = ui.clone();
+            let state = state.clone();
+            let content = content.clone();
+            let label = label.clone();
+            let status = status.clone();
+            let playlists_list = playlists_list.clone();
+            click.connect_released(move |_, _, _, _| {
+                state.borrow_mut().mode = LibraryMode::Directory(PathBuf::from(&path));
+                state.borrow_mut().selected.clear();
+                refresh_library_content(&ui, &state, &content, &label, &status, &playlists_list);
+            });
+            row.add_controller(click);
+            roots_list.append(&row);
+        }
+    }
+}
+
+fn refresh_library_playlists(
+    ui: &Rc<Ui>,
+    playlists_list: &gtk::ListBox,
+    state: &Rc<RefCell<LibraryState>>,
+    content: &gtk::ListBox,
+    label: &gtk::Label,
+    status: &gtk::Label,
+) {
+    clear_list(playlists_list);
+    let result = ui
+        .client
+        .call::<PlaylistListResult>("playlist.list", &EmptyParams {});
+    if let Ok(result) = result {
+        state.borrow_mut().playlists = result.playlists.clone();
+        for playlist in result.playlists {
+            let row = gtk::ListBoxRow::new();
+            let name = gtk::Label::new(Some(&format!("{} ({})", playlist.name, playlist.count)));
+            name.set_xalign(0.0);
+            row.set_child(Some(&name));
+            let id = playlist.id;
+            let playlist_name = playlist.name.clone();
+            let click = gtk::GestureClick::new();
+            let ui = ui.clone();
+            let state = state.clone();
+            let content = content.clone();
+            let label = label.clone();
+            let status = status.clone();
+            let playlists_for_click = playlists_list.clone();
+            click.connect_released(move |_, _, _, _| {
+                state.borrow_mut().mode = LibraryMode::Playlist(id, playlist_name.clone());
+                state.borrow_mut().selected.clear();
+                refresh_library_content(
+                    &ui,
+                    &state,
+                    &content,
+                    &label,
+                    &status,
+                    &playlists_for_click,
+                );
+            });
+            row.add_controller(click);
+            playlists_list.append(&row);
+        }
+    }
+}
+
+fn refresh_library_content(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<LibraryState>>,
+    content: &gtk::ListBox,
+    label: &gtk::Label,
+    status: &gtk::Label,
+    playlists_list: &gtk::ListBox,
+) {
+    clear_list(content);
+    let mode = state.borrow().mode.clone();
+    match mode {
+        LibraryMode::Directory(path) => {
+            let result = ui.client.call::<DirectoryListResult>(
+                "library.list",
+                &DirectoryListParams {
+                    path: Some(path.to_string_lossy().to_string()),
+                },
+            );
+            match result {
+                Ok(result) => {
+                    label.set_text(&result.path);
+                    state.borrow_mut().order = result
+                        .entries
+                        .iter()
+                        .map(|entry| entry.path.clone())
+                        .collect();
+                    for entry in result.entries {
+                        let row = library_item_row(
+                            ui,
+                            state,
+                            content,
+                            label,
+                            status,
+                            playlists_list,
+                            entry.path.clone(),
+                            entry.name.clone(),
+                            entry.is_dir,
+                            entry.is_media,
+                            None,
+                        );
+                        content.append(&row);
+                    }
+                }
+                Err(error) => status.set_text(&format!("Cannot read folder: {error}")),
+            }
+        }
+        LibraryMode::Playlist(id, name) => {
+            label.set_text(&format!("Playlist: {name}"));
+            match ui
+                .client
+                .call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id })
+            {
+                Ok(playlist) => {
+                    state.borrow_mut().order = playlist
+                        .items
+                        .iter()
+                        .map(|item| item.path.clone())
+                        .collect();
+                    let mut ids = HashMap::new();
+                    for item in playlist.items {
+                        ids.insert(item.path.clone(), item.entry_id);
+                        let row = library_item_row(
+                            ui,
+                            state,
+                            content,
+                            label,
+                            status,
+                            playlists_list,
+                            item.path.clone(),
+                            item.title.clone(),
+                            false,
+                            true,
+                            Some(item.entry_id),
+                        );
+                        content.append(&row);
+                    }
+                    state.borrow_mut().entry_ids = ids;
+                }
+                Err(error) => status.set_text(&format!("Cannot open playlist: {error}")),
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn library_item_row(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<LibraryState>>,
+    content: &gtk::ListBox,
+    label: &gtk::Label,
+    status: &gtk::Label,
+    playlists_list: &gtk::ListBox,
+    path: String,
+    title: String,
+    is_dir: bool,
+    is_media: bool,
+    playlist_entry: Option<i64>,
+) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    row.set_activatable(false);
+    row.add_css_class("track-row");
+    if state.borrow().selected.contains(&path) {
+        row.add_css_class("selected");
+    }
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let icon = gtk::Image::from_icon_name(if is_dir {
+        "folder-symbolic"
+    } else {
+        "video-x-generic-symbolic"
+    });
+    let label_widget = gtk::Label::new(Some(&title));
+    label_widget.set_xalign(0.0);
+    label_widget.set_hexpand(true);
+    line.append(&icon);
+    line.append(&label_widget);
+    row.set_child(Some(&line));
+
+    let left = gtk::GestureClick::new();
+    left.set_button(1);
+    let ui_left = ui.clone();
+    let state_left = state.clone();
+    let content_left = content.clone();
+    let label_left = label.clone();
+    let status_left = status.clone();
+    let playlists_left = playlists_list.clone();
+    let path_left = path.clone();
+    left.connect_released(move |gesture, _, _, _| {
+        let modifiers = gesture.current_event_state();
+        let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+        let shift = modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+        if ctrl || shift {
+            let mut state = state_left.borrow_mut();
+            if shift {
+                let order = state.order.clone();
+                let anchor = state.anchor.clone().unwrap_or_else(|| path_left.clone());
+                if let (Some(a), Some(b)) = (
+                    order.iter().position(|p| p == &anchor),
+                    order.iter().position(|p| p == &path_left),
+                ) {
+                    let (start, end) = if a <= b { (a, b) } else { (b, a) };
+                    for path in &order[start..=end] {
+                        state.selected.insert(path.clone());
+                    }
+                } else {
+                    state.selected.insert(path_left.clone());
+                }
+            } else if !state.selected.remove(&path_left) {
+                state.selected.insert(path_left.clone());
+            }
+            state.anchor = Some(path_left.clone());
+            drop(state);
+            refresh_library_content(
+                &ui_left,
+                &state_left,
+                &content_left,
+                &label_left,
+                &status_left,
+                &playlists_left,
+            );
+            content_left.grab_focus();
+            return;
+        }
+        {
+            let mut state = state_left.borrow_mut();
+            state.selected.clear();
+            state.selected.insert(path_left.clone());
+            state.anchor = Some(path_left.clone());
+            if is_dir {
+                state.mode = LibraryMode::Directory(PathBuf::from(&path_left));
+            }
+        }
+        if is_dir {
+            refresh_library_content(
+                &ui_left,
+                &state_left,
+                &content_left,
+                &label_left,
+                &status_left,
+                &playlists_left,
+            );
+        } else if is_media {
+            open_file(&ui_left, std::path::Path::new(&path_left));
+        }
+        content_left.grab_focus();
+    });
+    row.add_controller(left);
+
+    let right = gtk::GestureClick::new();
+    right.set_button(3);
+    let ui_right = ui.clone();
+    let state_right = state.clone();
+    let content_right = content.clone();
+    let label_right = label.clone();
+    let status_right = status.clone();
+    let playlists_right = playlists_list.clone();
+    let path_right = path.clone();
+    let row_right = row.clone();
+    right.connect_pressed(move |_, _, _, _| {
+        let popover = gtk::Popover::new();
+        let menu = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        menu.set_margin_top(6);
+        menu.set_margin_bottom(6);
+        menu.set_margin_start(6);
+        menu.set_margin_end(6);
+        let paths: Vec<String> = {
+            let state = state_right.borrow();
+            if state.selected.contains(&path_right) && state.selected.len() > 1 {
+                state
+                    .order
+                    .iter()
+                    .filter(|path| state.selected.contains(*path))
+                    .cloned()
+                    .collect()
+            } else {
+                vec![path_right.clone()]
+            }
+        };
+        let play = gtk::Button::with_label("Play");
+        let play_ui = ui_right.clone();
+        let play_path = path_right.clone();
+        play.connect_clicked(move |_| {
+            open_file(&play_ui, std::path::Path::new(&play_path));
+        });
+        menu.append(&play);
+        let heading = gtk::Label::new(Some("Add selected to:"));
+        heading.set_xalign(0.0);
+        heading.add_css_class("dim-label");
+        menu.append(&heading);
+        for playlist in state_right.borrow().playlists.clone() {
+            let button = gtk::Button::with_label(&playlist.name);
+            let client = ui_right.client.clone();
+            let state = state_right.clone();
+            let content = content_right.clone();
+            let label = label_right.clone();
+            let status = status_right.clone();
+            let playlists = playlists_right.clone();
+            let ui = ui_right.clone();
+            let paths = paths.clone();
+            button.connect_clicked(move |_| {
+                match client.call::<PlaylistGetResult>(
+                    "playlist.add",
+                    &PlaylistAddParams {
+                        id: playlist.id,
+                        paths: paths.clone(),
+                    },
+                ) {
+                    Ok(_) => status.set_text(&format!(
+                        "Added {} item(s) to {}",
+                        paths.len(),
+                        playlist.name
+                    )),
+                    Err(error) => status.set_text(&format!("Add failed: {error}")),
+                }
+                refresh_library_playlists(&ui, &playlists, &state, &content, &label, &status);
+                refresh_library_content(&ui, &state, &content, &label, &status, &playlists);
+            });
+            menu.append(&button);
+        }
+        if let (Some(entry_id), LibraryMode::Playlist(id, _)) =
+            (playlist_entry, state_right.borrow().mode.clone())
+        {
+            let remove = gtk::Button::with_label("Remove from playlist");
+            let client = ui_right.client.clone();
+            let state = state_right.clone();
+            let content = content_right.clone();
+            let label = label_right.clone();
+            let status = status_right.clone();
+            let playlists = playlists_right.clone();
+            let ui = ui_right.clone();
+            remove.connect_clicked(move |_| {
+                let _ = client.call::<PlaylistGetResult>(
+                    "playlist.remove",
+                    &PlaylistRemoveParams {
+                        id,
+                        entry_ids: vec![entry_id],
+                    },
+                );
+                status.set_text("Removed from playlist");
+                refresh_library_playlists(&ui, &playlists, &state, &content, &label, &status);
+                refresh_library_content(&ui, &state, &content, &label, &status, &playlists);
+            });
+            menu.append(&remove);
+        }
+        popover.set_child(Some(&menu));
+        popover.set_parent(&row_right);
+        popover.popup();
+    });
+    row.add_controller(right);
+    row
+}
+
+fn clear_list(list: &gtk::ListBox) {
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
+    }
+}
+
+fn open_library_window(ui: &Rc<Ui>) {
+    let window = gtk::Window::builder()
+        .title("Pictor Library")
+        .transient_for(&ui.window)
+        .default_width(1050)
+        .default_height(680)
+        .build();
+    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    sidebar.set_margin_top(10);
+    sidebar.set_margin_bottom(10);
+    sidebar.set_margin_start(10);
+    sidebar.set_margin_end(10);
+    sidebar.set_size_request(260, -1);
+    let library_heading = gtk::Label::new(Some("Library"));
+    library_heading.set_xalign(0.0);
+    library_heading.add_css_class("heading");
+    sidebar.append(&library_heading);
+    let roots_list = gtk::ListBox::new();
+    roots_list.set_selection_mode(gtk::SelectionMode::None);
+    sidebar.append(&roots_list);
+    let add_root = gtk::Button::with_label("Add folder");
+    sidebar.append(&add_root);
+    sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let playlist_heading = gtk::Label::new(Some("Playlists"));
+    playlist_heading.set_xalign(0.0);
+    playlist_heading.add_css_class("heading");
+    sidebar.append(&playlist_heading);
+    let playlists_list = gtk::ListBox::new();
+    playlists_list.set_selection_mode(gtk::SelectionMode::None);
+    sidebar.append(&playlists_list);
+    let new_playlist = gtk::Entry::new();
+    new_playlist.set_placeholder_text(Some("New playlist name"));
+    sidebar.append(&new_playlist);
+    let create_playlist = gtk::Button::with_label("Create playlist");
+    sidebar.append(&create_playlist);
+    let playlist_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let rename_playlist = gtk::Button::with_label("Rename");
+    let export_playlist = gtk::Button::with_label("Export");
+    let import_playlist = gtk::Button::with_label("Import");
+    playlist_actions.append(&rename_playlist);
+    playlist_actions.append(&export_playlist);
+    playlist_actions.append(&import_playlist);
+    sidebar.append(&playlist_actions);
+
+    let content = gtk::ListBox::new();
+    content.set_selection_mode(gtk::SelectionMode::None);
+    content.set_focusable(true);
+    content.set_activate_on_single_click(false);
+    let scrolled = gtk::ScrolledWindow::new();
+    scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scrolled.set_vexpand(true);
+    scrolled.set_child(Some(&content));
+    let label = gtk::Label::new(Some("Select a library folder or playlist"));
+    label.set_xalign(0.0);
+    label.add_css_class("heading");
+    let status = gtk::Label::new(Some("Ctrl/Shift-click or Shift+Arrow to select"));
+    status.set_xalign(0.0);
+    status.add_css_class("dim-label");
+    let right = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    right.set_margin_top(10);
+    right.set_margin_bottom(10);
+    right.set_margin_start(10);
+    right.set_margin_end(10);
+    right.append(&label);
+    right.append(&scrolled);
+    right.append(&status);
+
+    let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+    paned.set_start_child(Some(&sidebar));
+    paned.set_end_child(Some(&right));
+    paned.set_position(280);
+    window.set_child(Some(&paned));
+
+    let state = Rc::new(RefCell::new(LibraryState {
+        mode: LibraryMode::Directory(PathBuf::new()),
+        selected: HashSet::new(),
+        anchor: None,
+        order: Vec::new(),
+        entry_ids: HashMap::new(),
+        playlists: Vec::new(),
+    }));
+
+    refresh_library_roots(
+        ui,
+        &roots_list,
+        &state,
+        &content,
+        &label,
+        &status,
+        &playlists_list,
+    );
+    refresh_library_playlists(ui, &playlists_list, &state, &content, &label, &status);
+    if let Ok(result) = ui
+        .client
+        .call::<LibraryRootsResult>("library.roots", &EmptyParams {})
+    {
+        if let Some(root) = result.roots.first() {
+            let root_path = root.path.clone();
+            {
+                let mut state = state.borrow_mut();
+                state.mode = LibraryMode::Directory(PathBuf::from(&root_path));
+            }
+            refresh_library_content(ui, &state, &content, &label, &status, &playlists_list);
+        }
+    }
+
+    let add_ui = ui.clone();
+    let add_roots = roots_list.clone();
+    let add_content = content.clone();
+    let add_label = label.clone();
+    let add_status = status.clone();
+    let add_state = state.clone();
+    let add_playlists = playlists_list.clone();
+    add_root.connect_clicked(move |_| {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Add library folder");
+        let parent = add_ui.window.clone();
+        let client = add_ui.client.clone();
+        let roots = add_roots.clone();
+        let content = add_content.clone();
+        let label = add_label.clone();
+        let status = add_status.clone();
+        let ui = add_ui.clone();
+        let state = add_state.clone();
+        let playlists = add_playlists.clone();
+        dialog.select_folder(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+            let Ok(file) = result else { return };
+            let Some(path) = file.path() else { return };
+            let path_string = path.to_string_lossy().to_string();
+            let _ = client.call::<LibraryRootsResult>(
+                "library.add_root",
+                &AddRootParams {
+                    path: path_string.clone(),
+                },
+            );
+            state.borrow_mut().mode = LibraryMode::Directory(path);
+            refresh_library_roots(&ui, &roots, &state, &content, &label, &status, &playlists);
+            refresh_library_content(&ui, &state, &content, &label, &status, &playlists);
+        });
+    });
+
+    let create_ui = ui.clone();
+    let create_list = playlists_list.clone();
+    let create_content = content.clone();
+    let create_label = label.clone();
+    let create_status = status.clone();
+    let create_state = state.clone();
+    create_playlist.connect_clicked(move |_| {
+        let name = new_playlist.text().to_string();
+        if name.trim().is_empty() {
+            create_status.set_text("Enter a playlist name");
+            return;
+        }
+        if let Ok(playlist) = create_ui
+            .client
+            .call::<PlaylistGetResult>("playlist.create", &PlaylistCreateParams { name })
+        {
+            create_state.borrow_mut().mode =
+                LibraryMode::Playlist(playlist.id, playlist.name.clone());
+            new_playlist.set_text("");
+            refresh_library_playlists(
+                &create_ui,
+                &create_list,
+                &create_state,
+                &create_content,
+                &create_label,
+                &create_status,
+            );
+            refresh_library_content(
+                &create_ui,
+                &create_state,
+                &create_content,
+                &create_label,
+                &create_status,
+                &create_list,
+            );
+        }
+    });
+
+    let rename_ui = ui.clone();
+    let rename_state = state.clone();
+    let rename_list = playlists_list.clone();
+    let rename_content = content.clone();
+    let rename_label = label.clone();
+    let rename_status = status.clone();
+    let rename_window = window.clone();
+    rename_playlist.connect_clicked(move |_| {
+        let current = match rename_state.borrow().mode.clone() {
+            LibraryMode::Playlist(id, name) => Some((id, name)),
+            _ => None,
+        };
+        let Some((id, name)) = current else {
+            rename_status.set_text("Select a playlist first");
+            return;
+        };
+        let dialog_window = gtk::Window::builder()
+            .title("Rename playlist")
+            .transient_for(&rename_window)
+            .default_width(360)
+            .build();
+        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        box_.set_margin_top(16);
+        box_.set_margin_bottom(16);
+        box_.set_margin_start(16);
+        box_.set_margin_end(16);
+        let entry = gtk::Entry::new();
+        entry.set_text(&name);
+        let apply = gtk::Button::with_label("Rename");
+        box_.append(&entry);
+        box_.append(&apply);
+        dialog_window.set_child(Some(&box_));
+        let apply_ui = rename_ui.clone();
+        let apply_state = rename_state.clone();
+        let apply_list = rename_list.clone();
+        let apply_content = rename_content.clone();
+        let apply_label = rename_label.clone();
+        let apply_status = rename_status.clone();
+        let apply_window = dialog_window.clone();
+        apply.connect_clicked(move |_| {
+            let new_name = entry.text().to_string();
+            if new_name.trim().is_empty() {
+                apply_status.set_text("Enter a playlist name");
+                return;
+            }
+            match apply_ui.client.call::<PlaylistGetResult>(
+                "playlist.rename",
+                &PlaylistRenameRequest {
+                    id,
+                    name: new_name.clone(),
+                },
+            ) {
+                Ok(playlist) => {
+                    apply_state.borrow_mut().mode =
+                        LibraryMode::Playlist(playlist.id, playlist.name.clone());
+                    apply_status.set_text("Playlist renamed");
+                    refresh_library_playlists(
+                        &apply_ui,
+                        &apply_list,
+                        &apply_state,
+                        &apply_content,
+                        &apply_label,
+                        &apply_status,
+                    );
+                    refresh_library_content(
+                        &apply_ui,
+                        &apply_state,
+                        &apply_content,
+                        &apply_label,
+                        &apply_status,
+                        &apply_list,
+                    );
+                    apply_window.close();
+                }
+                Err(error) => apply_status.set_text(&format!("Rename failed: {error}")),
+            }
+        });
+        dialog_window.present();
+    });
+
+    let export_ui = ui.clone();
+    let export_state = state.clone();
+    let export_status = status.clone();
+    let export_window = window.clone();
+    export_playlist.connect_clicked(move |_| {
+        let id = match export_state.borrow().mode {
+            LibraryMode::Playlist(id, _) => id,
+            _ => {
+                export_status.set_text("Select a playlist first");
+                return;
+            }
+        };
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Export playlist as M3U8");
+        dialog.set_initial_name(Some("playlist.m3u8"));
+        let parent = export_window.clone();
+        let client = export_ui.client.clone();
+        let status = export_status.clone();
+        dialog.save(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+            let Ok(file) = result else { return };
+            let Some(path) = file.path() else { return };
+            match client.call::<PlaylistExportResult>(
+                "playlist.export",
+                &PlaylistExportParams {
+                    id,
+                    path: path.to_string_lossy().to_string(),
+                    relative: Some(true),
+                    force: Some(true),
+                },
+            ) {
+                Ok(result) => status.set_text(&format!("Exported {} item(s)", result.count)),
+                Err(error) => status.set_text(&format!("Export failed: {error}")),
+            }
+        });
+    });
+
+    let import_ui = ui.clone();
+    let import_state = state.clone();
+    let import_list = playlists_list.clone();
+    let import_content = content.clone();
+    let import_label = label.clone();
+    let import_status = status.clone();
+    let import_window = window.clone();
+    import_playlist.connect_clicked(move |_| {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Import M3U8 playlist");
+        let parent = import_window.clone();
+        let ui = import_ui.clone();
+        let state = import_state.clone();
+        let list = import_list.clone();
+        let content = import_content.clone();
+        let label = import_label.clone();
+        let status = import_status.clone();
+        dialog.open(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+            let Ok(file) = result else { return };
+            let Some(path) = file.path() else { return };
+            match ui.client.call::<PlaylistGetResult>(
+                "playlist.import",
+                &PlaylistImportParams {
+                    path: path.to_string_lossy().to_string(),
+                },
+            ) {
+                Ok(playlist) => {
+                    state.borrow_mut().mode =
+                        LibraryMode::Playlist(playlist.id, playlist.name.clone());
+                    status.set_text(&format!("Imported {}", playlist.name));
+                    refresh_library_playlists(&ui, &list, &state, &content, &label, &status);
+                    refresh_library_content(&ui, &state, &content, &label, &status, &list);
+                }
+                Err(error) => status.set_text(&format!("Import failed: {error}")),
+            }
+        });
+    });
+
+    // Keyboard range selection in the file/playlist list.
+    let key_state = state.clone();
+    let key_ui = ui.clone();
+    let key_content = content.clone();
+    let key_label = label.clone();
+    let key_status = status.clone();
+    let key_playlists = playlists_list.clone();
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(move |controller, key, _, _| {
+        if !controller
+            .current_event_state()
+            .contains(gtk::gdk::ModifierType::SHIFT_MASK)
+        {
+            return glib::Propagation::Proceed;
+        }
+        let delta = match key {
+            gtk::gdk::Key::Up => -1,
+            gtk::gdk::Key::Down => 1,
+            _ => return glib::Propagation::Proceed,
+        };
+        let mut state = key_state.borrow_mut();
+        let order = state.order.clone();
+        if order.is_empty() {
+            return glib::Propagation::Proceed;
+        }
+        let anchor = state.anchor.clone().unwrap_or_else(|| order[0].clone());
+        let focus = state
+            .selected
+            .iter()
+            .find(|path| order.contains(path))
+            .cloned()
+            .unwrap_or_else(|| anchor.clone());
+        let focus_index = order.iter().position(|path| path == &focus).unwrap_or(0) as i32;
+        let next = focus_index + delta;
+        if next < 0 || next as usize >= order.len() {
+            return glib::Propagation::Stop;
+        }
+        let anchor_index = order
+            .iter()
+            .position(|path| path == &anchor)
+            .unwrap_or(focus_index as usize) as i32;
+        let (start, end) = if anchor_index <= next {
+            (anchor_index, next)
+        } else {
+            (next, anchor_index)
+        };
+        state.selected.clear();
+        for path in &order[start as usize..=end as usize] {
+            state.selected.insert(path.clone());
+        }
+        state.anchor = Some(anchor);
+        drop(state);
+        refresh_library_content(
+            &key_ui,
+            &key_state,
+            &key_content,
+            &key_label,
+            &key_status,
+            &key_playlists,
+        );
+        glib::Propagation::Stop
+    });
+    content.add_controller(keys);
+
     window.present();
 }

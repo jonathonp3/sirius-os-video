@@ -3,13 +3,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
-use sirius_video_protocol::{EmptyParams, HelloParams, HelloResult};
+use sirius_video_protocol::{HelloParams, HelloResult};
 
 #[derive(Debug, Clone)]
 pub enum ClientError {

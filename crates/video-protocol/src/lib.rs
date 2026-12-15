@@ -80,3 +80,165 @@ pub struct MediaInfo {
 pub struct OkResult {
     pub ok: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryRoot {
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibraryRootsResult {
+    pub roots: Vec<LibraryRoot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddRootParams {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoveRootParams {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectoryListParams {
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectoryEntry {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub is_media: bool,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectoryListResult {
+    pub path: String,
+    pub entries: Vec<DirectoryEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistSummary {
+    pub id: i64,
+    pub name: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistListResult {
+    pub playlists: Vec<PlaylistSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistItem {
+    pub entry_id: i64,
+    pub position: i64,
+    pub path: String,
+    pub title: String,
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistGetParams {
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistGetResult {
+    pub id: i64,
+    pub name: String,
+    pub items: Vec<PlaylistItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistCreateParams {
+    pub name: String,
+}
+
+pub type PlaylistCreateResult = PlaylistGetResult;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistRenameRequest {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistDeleteParams {
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistAddParams {
+    pub id: i64,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistRemoveParams {
+    pub id: i64,
+    pub entry_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistReorderParams {
+    pub id: i64,
+    pub entry_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistExportParams {
+    pub id: i64,
+    pub path: String,
+    pub relative: Option<bool>,
+    pub force: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistImportParams {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistExportResult {
+    pub path: String,
+    pub count: i64,
+    pub missing: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioDevice {
+    pub index: i64,
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayerDevicesResult {
+    pub devices: Vec<AudioDevice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetDeviceParams {
+    pub index: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingsGetParams {
+    pub key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingsGetResult {
+    pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingsSetParams {
+    pub key: String,
+    pub value: String,
+}

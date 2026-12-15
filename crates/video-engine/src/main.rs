@@ -1,12 +1,16 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use sirius_video_protocol::*;
+
+mod store;
+use store::Store;
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -61,6 +65,48 @@ impl Player {
             gst::ClockTime::from_mseconds(position_ms.max(0) as u64),
         )?;
         Ok(())
+    }
+
+    fn devices(&self) -> Result<Vec<AudioDevice>> {
+        let monitor = gst::DeviceMonitor::new();
+        monitor.add_filter(Some("Audio/Sink"), None);
+        monitor.start()?;
+        let result = monitor
+            .devices()
+            .iter()
+            .enumerate()
+            .map(|(index, device)| AudioDevice {
+                index: index as i64,
+                name: device.display_name().to_string(),
+                is_default: index == 0,
+            })
+            .collect();
+        monitor.stop();
+        Ok(result)
+    }
+
+    fn set_device(&self, index: i64) -> Result<()> {
+        let monitor = gst::DeviceMonitor::new();
+        monitor.add_filter(Some("Audio/Sink"), None);
+        monitor.start()?;
+        let devices = monitor.devices();
+        let device = devices
+            .iter()
+            .nth(index as usize)
+            .ok_or_else(|| anyhow::anyhow!("audio device not found"))?;
+        let sink = device
+            .create_element(None)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        self.playbin.set_property("audio-sink", Some(&sink));
+        monitor.stop();
+        Ok(())
+    }
+
+    fn path(&self) -> Option<String> {
+        self.uri
+            .as_deref()
+            .and_then(|uri| gst::glib::filename_from_uri(uri).ok())
+            .map(|(path, _)| path.to_string_lossy().to_string())
     }
 
     fn state(&self) -> PlayerState {
@@ -158,6 +204,8 @@ impl Player {
 
 struct Server {
     player: Arc<Mutex<Player>>,
+    store: Arc<Mutex<Store>>,
+    last_resume: Arc<Mutex<Instant>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -176,6 +224,19 @@ fn main() -> Result<()> {
             socket = PathBuf::from(path);
         }
     }
+    let data_dir = if let Ok(home) = std::env::var("XDG_DATA_HOME") {
+        PathBuf::from(home).join("sirius-os-video")
+    } else if let Ok(home) = std::env::var("HOME") {
+        PathBuf::from(home).join(".local/share/sirius-os-video")
+    } else {
+        PathBuf::from(".")
+    };
+    let db = args
+        .iter()
+        .position(|arg| arg == "--db")
+        .and_then(|index| args.get(index + 1))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir.join("video.db"));
     if let Some(parent) = socket.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -192,6 +253,8 @@ fn main() -> Result<()> {
         UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
     let server = Arc::new(Server {
         player: Arc::new(Mutex::new(Player::new()?)),
+        store: Arc::new(Mutex::new(Store::open(&db)?)),
+        last_resume: Arc::new(Mutex::new(Instant::now() - Duration::from_secs(10))),
         stop: Arc::new(AtomicBool::new(false)),
     });
     eprintln!("sirius-video daemon listening on {}", socket.display());
@@ -250,15 +313,37 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
     Ok(())
 }
 
+fn save_resume(player: &Player, store: &Store) {
+    let state = player.state();
+    if let (Some(path), duration) = (player.path(), state.duration_ms) {
+        if duration > 0 {
+            let position = state.position_ms.clamp(0, duration);
+            let _ = store.save_resume(&path, position, duration);
+        }
+    }
+}
+
 fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
     let mut player = server
         .player
         .lock()
         .map_err(|_| anyhow::anyhow!("player lock poisoned"))?;
+    let store = server
+        .store
+        .lock()
+        .map_err(|_| anyhow::anyhow!("library lock poisoned"))?;
     let value = match method {
         "player.open" => {
             let params: OpenParams = serde_json::from_value(params.clone())?;
             player.open(&params.uri)?;
+            if let Some(path) = player.path() {
+                if let Some(position) = store.resume(&path) {
+                    let duration = player.state().duration_ms;
+                    if position > 1000 && (duration == 0 || position < duration - 5000) {
+                        let _ = player.seek(position);
+                    }
+                }
+            }
             serde_json::to_value(OkResult { ok: true })?
         }
         "player.play" => {
@@ -267,15 +352,18 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
         }
         "player.pause" => {
             player.pause()?;
+            save_resume(&player, &store);
             serde_json::to_value(OkResult { ok: true })?
         }
         "player.stop" => {
+            save_resume(&player, &store);
             player.stop()?;
             serde_json::to_value(OkResult { ok: true })?
         }
         "player.seek" => {
             let params: SeekParams = serde_json::from_value(params.clone())?;
             player.seek(params.position_ms)?;
+            save_resume(&player, &store);
             serde_json::to_value(OkResult { ok: true })?
         }
         "player.volume" => {
@@ -285,7 +373,18 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
                 .set_property("volume", params.volume.clamp(0.0, 1.0));
             serde_json::to_value(OkResult { ok: true })?
         }
-        "player.state" => serde_json::to_value(player.state())?,
+        "player.state" => {
+            let state = player.state();
+            let mut last = server
+                .last_resume
+                .lock()
+                .map_err(|_| anyhow::anyhow!("resume lock poisoned"))?;
+            if state.state == "playing" && last.elapsed() > Duration::from_secs(2) {
+                save_resume(&player, &store);
+                *last = Instant::now();
+            }
+            serde_json::to_value(state)?
+        }
         "player.select_audio" => {
             let params: SelectTrackParams = serde_json::from_value(params.clone())?;
             player.set_audio(params.index);
@@ -299,6 +398,98 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
         "media.info" => {
             let params: MediaInfoParams = serde_json::from_value(params.clone())?;
             serde_json::to_value(player.info(&params.uri)?)?
+        }
+        "player.devices" => serde_json::to_value(PlayerDevicesResult {
+            devices: player.devices()?,
+        })?,
+        "player.set_device" => {
+            let params: SetDeviceParams = serde_json::from_value(params.clone())?;
+            player.set_device(params.index)?;
+            serde_json::to_value(OkResult { ok: true })?
+        }
+        "library.roots" => serde_json::to_value(LibraryRootsResult {
+            roots: store.roots()?,
+        })?,
+        "library.add_root" => {
+            let params: AddRootParams = serde_json::from_value(params.clone())?;
+            let root = store.add_root(Path::new(&params.path))?;
+            serde_json::to_value(LibraryRootsResult { roots: vec![root] })?
+        }
+        "library.remove_root" => {
+            let params: RemoveRootParams = serde_json::from_value(params.clone())?;
+            let removed = store.remove_root(&params.path)?;
+            serde_json::to_value(json!({"ok": removed}))?
+        }
+        "library.list" => {
+            let params: DirectoryListParams = serde_json::from_value(params.clone())?;
+            let path = params
+                .path
+                .map(PathBuf::from)
+                .or_else(|| {
+                    store
+                        .roots()
+                        .ok()?
+                        .first()
+                        .map(|root| PathBuf::from(&root.path))
+                })
+                .ok_or_else(|| anyhow::anyhow!("no library root"))?;
+            serde_json::to_value(store.list_directory(&path)?)?
+        }
+        "playlist.list" => serde_json::to_value(PlaylistListResult {
+            playlists: store.playlists()?,
+        })?,
+        "playlist.get" => {
+            let params: PlaylistGetParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.playlist(params.id)?)?
+        }
+        "playlist.create" => {
+            let params: PlaylistCreateParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.create_playlist(&params.name)?)?
+        }
+        "playlist.rename" => {
+            let params: PlaylistRenameRequest = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.rename_playlist(params.id, &params.name)?)?
+        }
+        "playlist.delete" => {
+            let params: PlaylistDeleteParams = serde_json::from_value(params.clone())?;
+            store.delete_playlist(params.id)?;
+            serde_json::to_value(OkResult { ok: true })?
+        }
+        "playlist.add" => {
+            let params: PlaylistAddParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.add_items(params.id, &params.paths)?)?
+        }
+        "playlist.remove" => {
+            let params: PlaylistRemoveParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.remove_items(params.id, &params.entry_ids)?)?
+        }
+        "playlist.reorder" => {
+            let params: PlaylistReorderParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.reorder_items(params.id, &params.entry_ids)?)?
+        }
+        "playlist.export" => {
+            let params: PlaylistExportParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.export(
+                params.id,
+                Path::new(&params.path),
+                params.relative.unwrap_or(false),
+                params.force.unwrap_or(false),
+            )?)?
+        }
+        "playlist.import" => {
+            let params: PlaylistImportParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.import(Path::new(&params.path))?)?
+        }
+        "settings.get" => {
+            let params: SettingsGetParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(SettingsGetResult {
+                value: store.setting(&params.key)?,
+            })?
+        }
+        "settings.set" => {
+            let params: SettingsSetParams = serde_json::from_value(params.clone())?;
+            store.set_setting(&params.key, &params.value)?;
+            serde_json::to_value(OkResult { ok: true })?
         }
         "system.shutdown" => serde_json::to_value(OkResult { ok: true })?,
         _ => {
