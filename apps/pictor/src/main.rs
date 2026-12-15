@@ -1,14 +1,13 @@
 use gtk4 as gtk;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use glib::ControlFlow;
 use gstreamer as gst;
 use gstreamer::prelude::*;
-use gtk::prelude::*;
 use libadwaita as adw;
 use sirius_video_client::Client;
 use sirius_video_protocol::*;
@@ -22,8 +21,8 @@ struct Ui {
     progress: gtk::Scale,
     time: gtk::Label,
     volume: gtk::Scale,
-    audio: gtk::ComboBoxText,
-    subtitle: gtk::ComboBoxText,
+    audio: gtk::DropDown,
+    subtitle: gtk::DropDown,
     device: gtk::DropDown,
     info: gtk::Label,
     playlist: gtk::ListBox,
@@ -225,8 +224,8 @@ fn build_ui(app: &adw::Application) {
     controls.append(&volume);
 
     let tracks = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let audio = gtk::ComboBoxText::new();
-    let subtitle = gtk::ComboBoxText::new();
+    let audio = gtk::DropDown::from_strings(&["Audio"]);
+    let subtitle = gtk::DropDown::from_strings(&["Off"]);
     tracks.append(&gtk::Label::new(Some("Audio")));
     tracks.append(&audio);
     tracks.append(&gtk::Label::new(Some("Subtitles")));
@@ -449,32 +448,28 @@ fn wire_transport(
 
 fn wire_tracks(ui: &Rc<Ui>) {
     let u = ui.clone();
-    ui.audio.connect_changed(move |combo| {
+    ui.audio.connect_selected_notify(move |combo| {
         if *u.inhibit.borrow() {
             return;
         }
-        if let Some(index) = combo.active() {
-            let _ = u.client.call::<OkResult>(
-                "player.select_audio",
-                &SelectTrackParams {
-                    index: index as i64,
-                },
-            );
-        }
+        let _ = u.client.call::<OkResult>(
+            "player.select_audio",
+            &SelectTrackParams {
+                index: combo.selected() as i64,
+            },
+        );
     });
     let u = ui.clone();
-    ui.subtitle.connect_changed(move |combo| {
+    ui.subtitle.connect_selected_notify(move |combo| {
         if *u.inhibit.borrow() {
             return;
         }
-        if let Some(index) = combo.active() {
-            let _ = u.client.call::<OkResult>(
-                "player.select_subtitle",
-                &SelectTrackParams {
-                    index: index as i64 - 1,
-                },
-            );
-        }
+        let _ = u.client.call::<OkResult>(
+            "player.select_subtitle",
+            &SelectTrackParams {
+                index: combo.selected() as i64 - 1,
+            },
+        );
     });
 }
 
@@ -565,31 +560,50 @@ fn poll(ui: &Rc<Ui>) {
         format_time(state.duration_ms)
     ));
     *ui.inhibit.borrow_mut() = true;
-    if ui.audio.active().map(|index| index as usize) != Some(state.current_audio.max(0) as usize)
-        || ui.audio.active().is_none()
+    let audio_count = ui.audio.model().map(|model| model.n_items()).unwrap_or(0);
+    if ui.audio.selected() as usize != state.current_audio.max(0) as usize
+        || audio_count != state.audio_tracks.len() as u32
     {
-        ui.audio.remove_all();
-        for track in &state.audio_tracks {
-            ui.audio.append_text(&track.label);
-        }
+        let labels: Vec<String> = if state.audio_tracks.is_empty() {
+            vec!["No audio track".into()]
+        } else {
+            state
+                .audio_tracks
+                .iter()
+                .map(|track| track.label.clone())
+                .collect()
+        };
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let model = gtk::StringList::new(&refs);
+        ui.audio.set_model(Some(&model));
         if !state.audio_tracks.is_empty() {
-            ui.audio.set_active(Some(state.current_audio.max(0) as u32));
+            ui.audio.set_selected(state.current_audio.max(0) as u32);
         }
     }
-    if ui.subtitle.active().map(|index| index as usize)
-        != Some(state.current_subtitle.max(0) as usize)
-        || ui.subtitle.active().is_none()
+    let subtitle_count = ui
+        .subtitle
+        .model()
+        .map(|model| model.n_items())
+        .unwrap_or(0);
+    let subtitle_target = if state.current_subtitle < 0 {
+        0
+    } else {
+        state.current_subtitle as u32 + 1
+    };
+    if ui.subtitle.selected() != subtitle_target
+        || subtitle_count != state.subtitle_tracks.len() as u32 + 1
     {
-        ui.subtitle.remove_all();
-        ui.subtitle.append_text("Off");
-        for track in &state.subtitle_tracks {
-            ui.subtitle.append_text(&track.label);
-        }
-        ui.subtitle.set_active(Some(if state.current_subtitle < 0 {
-            0
-        } else {
-            state.current_subtitle as u32 + 1
-        }));
+        let mut labels = vec!["Off".to_string()];
+        labels.extend(
+            state
+                .subtitle_tracks
+                .iter()
+                .map(|track| track.label.clone()),
+        );
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let model = gtk::StringList::new(&refs);
+        ui.subtitle.set_model(Some(&model));
+        ui.subtitle.set_selected(subtitle_target);
     }
     *ui.inhibit.borrow_mut() = false;
     if state.state != "playing" && state.state != "paused" && state.uri.is_none() {
@@ -600,31 +614,6 @@ fn poll(ui: &Rc<Ui>) {
 fn format_time(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     format!("{}:{:02}", seconds / 60, seconds % 60)
-}
-
-fn is_media(path: &std::path::Path) -> bool {
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(
-        extension.as_str(),
-        "mp4"
-            | "mkv"
-            | "webm"
-            | "mov"
-            | "avi"
-            | "ts"
-            | "m4v"
-            | "mp3"
-            | "flac"
-            | "m4a"
-            | "aac"
-            | "ogg"
-            | "opus"
-            | "wav"
-    )
 }
 
 fn window_config_path() -> PathBuf {

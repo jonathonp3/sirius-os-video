@@ -325,12 +325,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn clear_resume(&self, path: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM resume WHERE path = ?1", params![path])?;
-        Ok(())
-    }
-
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn
