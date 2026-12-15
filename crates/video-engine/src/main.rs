@@ -22,21 +22,40 @@ struct Player {
 }
 
 impl Player {
-    fn new() -> Result<Self> {
+    fn new(frame_socket: &Path) -> Result<Self> {
         let playbin = gst::ElementFactory::make("playbin")
             .build()
             .context("creating playbin")?;
-        let video_sink = gst::ElementFactory::make("intervideosink")
+        let _ = std::fs::remove_file(frame_socket);
+        let video_sink = gst::ElementFactory::make("shmsink")
             .name("pictor-video")
+            .property("socket-path", frame_socket.to_string_lossy().to_string())
+            .property("sync", true)
             .build()
             .context("creating video sink; install gstreamer1-plugins-bad-free")?;
-        playbin.set_property("video-sink", Some(&video_sink));
+        let gdp_pay = gst::ElementFactory::make("gdppay")
+            .build()
+            .context("creating GDP payloader; install gstreamer1-plugins-bad-free")?;
+        let video_bin = gst::Bin::new();
+        video_bin.add_many([&gdp_pay, &video_sink])?;
+        gdp_pay.link(&video_sink)?;
+        let gdp_sink = gdp_pay
+            .static_pad("sink")
+            .context("gdppay has no sink pad")?;
+        let ghost = gst::GhostPad::with_target(&gdp_sink)?;
+        video_bin.add_pad(&ghost)?;
+        playbin.set_property("video-sink", Some(&video_bin));
+        // Activate the sink directly. playbin lazily prepares its video sink
+        // only when a URI is opened, but the client needs the shared-memory
+        // control socket as soon as the daemon is up.
+        video_bin.set_state(gst::State::Ready)?;
+        playbin.set_state(gst::State::Ready)?;
         playbin.set_property("volume", 0.8_f64);
         Ok(Self { playbin, uri: None })
     }
 
     fn open(&mut self, uri: &str) -> Result<()> {
-        self.playbin.set_state(gst::State::Null)?;
+        self.playbin.set_state(gst::State::Ready)?;
         self.playbin.set_property("uri", uri);
         self.uri = Some(uri.to_string());
         self.playbin.set_state(gst::State::Paused)?;
@@ -54,7 +73,7 @@ impl Player {
     }
 
     fn stop(&mut self) -> Result<()> {
-        self.playbin.set_state(gst::State::Null)?;
+        self.playbin.set_state(gst::State::Ready)?;
         self.uri = None;
         Ok(())
     }
@@ -209,20 +228,38 @@ struct Server {
     stop: Arc<AtomicBool>,
 }
 
+fn frame_socket_path() -> PathBuf {
+    if let Ok(path) = std::env::var("SIRIUS_VIDEO_FRAME_SOCKET") {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
+        .join("sirius-video-frame.sock")
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--version") {
         println!("sirius-video {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let socket_arg = args.iter().position(|arg| arg == "--socket")
-        .and_then(|index| args.get(index + 1)).map(PathBuf::from);
+    let socket_arg = args
+        .iter()
+        .position(|arg| arg == "--socket")
+        .and_then(|index| args.get(index + 1))
+        .map(PathBuf::from);
     if args.iter().any(|arg| arg == "--ping") {
-        let socket = socket_arg.unwrap_or_else(|| PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into())).join("sirius-video.sock"));
-        std::process::exit(if UnixStream::connect(&socket).is_ok() { 0 } else { 1 });
+        let socket = socket_arg.unwrap_or_else(|| {
+            PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
+                .join("sirius-video.sock")
+        });
+        std::process::exit(if UnixStream::connect(&socket).is_ok() {
+            0
+        } else {
+            1
+        });
     }
     gst::init()?;
-    let mut socket = socket_arg.unwrap_or_else(|| {
+    let socket = socket_arg.unwrap_or_else(|| {
         PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
             .join("sirius-video.sock")
     });
@@ -258,7 +295,7 @@ fn main() -> Result<()> {
         .setting("volume")?
         .and_then(|value| value.parse::<f64>().ok())
         .unwrap_or(0.8);
-    let player = Player::new()?;
+    let player = Player::new(&frame_socket_path())?;
     player
         .playbin
         .set_property("volume", saved_volume.clamp(0.0, 1.0));

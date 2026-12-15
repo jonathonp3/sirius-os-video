@@ -183,24 +183,34 @@ fn build_ui(app: &adw::Application) {
             return;
         }
     };
-    let source = match gst::ElementFactory::make("intervideosrc")
+    let frame_socket = frame_socket_path();
+    let source = match gst::ElementFactory::make("shmsrc")
         .name("pictor-video")
+        .property("socket-path", frame_socket.to_string_lossy().to_string())
+        .property("is-live", true)
         .build()
     {
         Ok(source) => source,
         Err(error) => {
             show_error(&format!(
-                "The GStreamer inter video plugin is missing.\n\n{error}"
+                "The GStreamer shared-memory plugin is missing.\n\n{error}"
             ));
             return;
         }
     };
+    let depay = match gst::ElementFactory::make("gdpdepay").build() {
+        Ok(depay) => depay,
+        Err(error) => {
+            show_error(&format!("The GStreamer GDP plugin is missing.\n\n{error}"));
+            return;
+        }
+    };
     let display_pipeline = gst::Pipeline::new();
-    if let Err(error) = display_pipeline.add_many([&source, &sink]) {
+    if let Err(error) = display_pipeline.add_many([&source, &depay, &sink]) {
         show_error(&format!("Could not build video display pipeline: {error}"));
         return;
     }
-    if let Err(error) = source.link(&sink) {
+    if let Err(error) = source.link(&depay).and_then(|_| depay.link(&sink)) {
         show_error(&format!("Could not link video display pipeline: {error}"));
         return;
     }
@@ -620,6 +630,14 @@ fn poll(ui: &Rc<Ui>) {
 fn format_time(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn frame_socket_path() -> PathBuf {
+    if let Ok(path) = std::env::var("SIRIUS_VIDEO_FRAME_SOCKET") {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
+        .join("sirius-video-frame.sock")
 }
 
 fn window_config_path() -> PathBuf {

@@ -20,7 +20,7 @@ cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/org.siriusos.Pictor.png" "$APPD
 cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/org.siriusos.Pictor.png" "$APPDIR/.DirIcon"
 # Bundle the two GStreamer plugins that are not part of the core runtime:
 # gtk4paintablesink and the intervideosink/intervideosrc bridge.
-for plugin in libgstgtk4.so libgstinter.so; do
+for plugin in libgstgtk4.so libgstshm.so libgstgdp.so; do
   found=$(find /usr/lib /usr/local/lib -name "$plugin" 2>/dev/null | head -1 || true)
   if [ -n "$found" ]; then
     install -m644 "$found" "$APPDIR/usr/lib/gstreamer-1.0/$plugin"
