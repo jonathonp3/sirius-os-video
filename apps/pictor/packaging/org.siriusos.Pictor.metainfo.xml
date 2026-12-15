@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.3.3" date="2026-12-16">
+      <description><p>Do not block the engine player while waiting for the video client; OPEN and the UI stay responsive.</p></description>
+    </release>
     <release version="0.3.2" date="2026-12-16">
       <description><p>Drop unsupported chapter/TOC events before GDP so VP9 and chaptered MKV files keep playing video.</p></description>
     </release>

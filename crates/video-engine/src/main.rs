@@ -31,6 +31,10 @@ impl Player {
             .name("pictor-video")
             .property("socket-path", frame_socket.to_string_lossy().to_string())
             .property("sync", true)
+            // Never block player.open on a UI connection. Without this, a
+            // window that has not attached yet can deadlock the player mutex
+            // and freeze every RPC, leaving GNOME offering Force Quit.
+            .property("wait-for-connection", false)
             .build()
             .context("creating video sink; install gstreamer1-plugins-bad-free")?;
         let gdp_pay = gst::ElementFactory::make("gdppay")
