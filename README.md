@@ -44,19 +44,19 @@ Still to do:
 The first Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.3.3.AppImage
-Pictor-0.3.3.AppImage.zsync
-Pictor-0.3.3.AppImage.sha256
+Pictor-0.3.4.AppImage
+Pictor-0.3.4.AppImage.zsync
+Pictor-0.3.4.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.3.3.AppImage
-./Pictor-0.3.3.AppImage
+chmod +x Pictor-0.3.4.AppImage
+./Pictor-0.3.4.AppImage
 ```
 
-The AppImage bundles the `gtk4paintablesink`, `shm` and `gdp` GStreamer plugins. The host still needs GStreamer runtime libraries and the usual GTK4/libadwaita libraries; the AppImage does not bundle a full GStreamer codec stack.
+The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `inter`/`shm`/`gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
 
 ## Build dependencies (Fedora)
 

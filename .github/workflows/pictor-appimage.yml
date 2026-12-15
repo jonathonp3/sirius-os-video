@@ -26,16 +26,6 @@ jobs:
             libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build GTK4 GStreamer sink plugin
-        run: |
-          cargo install cargo-c --locked
-          git clone --depth 1 --branch 0.15.2 https://gitlab.freedesktop.org/gstreamer/gst-plugins-rs.git /tmp/gst-plugins-rs
-          cd /tmp/gst-plugins-rs
-          cargo cinstall -p gst-plugin-gtk4 --prefix "$RUNNER_TEMP/gst-plugin"
-          sudo mkdir -p /usr/local/lib/x86_64-linux-gnu/gstreamer-1.0
-          PLUGIN=$(find "$RUNNER_TEMP/gst-plugin" -name libgstgtk4.so | head -1)
-          test -n "$PLUGIN"
-          sudo cp "$PLUGIN" /usr/local/lib/x86_64-linux-gnu/gstreamer-1.0/
       - run: cargo build --release --locked -p pictor -p sirius-video-engine
       - run: bash apps/pictor/packaging/package-appimage.sh
       - run: |
