@@ -8,6 +8,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [ ] Test VA-API hardware decode selection versus software decode; keep a software fallback.
 - [ ] Test audio-only files and audio-only playlists.
 - [x] Debounce drag seeks and reconnect the display stream after seeking.
+- [x] Seek the engine before reconnecting the display so drag-seek does not freeze the daemon.
 - [ ] Add seek preview/grace handling and verify long seek sequences.
 - [ ] Add playback speed controls.
 - [ ] Add subtitle delay controls.
@@ -29,6 +30,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [ ] Refresh a library folder after files are added externally.
 - [x] Clicking a playlist row loads the queue and switches playback (verify visually).
 - [ ] Add a visible current queue/playlist indicator in the main window.
+- [x] Add a header toggle to show/hide the main playlist.
 
 ## Settings and desktop integration
 

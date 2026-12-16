@@ -164,6 +164,9 @@ fn build_ui(app: &adw::Application) {
     let open_files = gtk::Button::with_label("Open files");
     let library_button = gtk::Button::with_label("Library");
     let stop = gtk::Button::with_label("Stop");
+    let playlist_toggle = gtk::ToggleButton::with_label("Playlist");
+    playlist_toggle.set_active(true);
+    playlist_toggle.set_tooltip_text(Some("Show or hide the playlist"));
     let fullscreen = gtk::Button::with_label("Fullscreen");
     let about = gtk::Button::with_label("About");
     header_bar.pack_start(&open_files);
@@ -171,6 +174,7 @@ fn build_ui(app: &adw::Application) {
     header_bar.pack_start(&stop);
     header_bar.pack_end(&about);
     header_bar.pack_end(&fullscreen);
+    header_bar.pack_end(&playlist_toggle);
 
     let video = gtk::Picture::new();
     video.set_content_fit(gtk::ContentFit::Contain);
@@ -302,9 +306,16 @@ fn build_ui(app: &adw::Application) {
     content.append(&video);
     content.append(&controls);
     content.append(&tracks);
-    content.append(&list_heading);
-    content.append(&scrolled);
+    let playlist_panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    playlist_panel.set_vexpand(true);
+    playlist_panel.append(&list_heading);
+    playlist_panel.append(&scrolled);
+    content.append(&playlist_panel);
     content.append(&status);
+    let playlist_panel_toggle = playlist_panel.clone();
+    playlist_toggle.connect_toggled(move |button| {
+        playlist_panel_toggle.set_visible(button.is_active());
+    });
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header_bar);
     toolbar.set_content(Some(&content));
@@ -510,15 +521,15 @@ fn wire_transport(
 }
 
 fn seek_to(ui: &Rc<Ui>, position_ms: i64) {
-    // Stop the old display stream first; a seek sends a flush/new segment
-    // through shmsink and the client must reconnect to avoid a frozen frame.
-    if let Some(display) = ui.display.borrow().as_ref() {
-        let _ = display.set_state(gst::State::Null);
-    }
+    // Seek the engine while the display client is still attached. Stopping
+    // the client first can block shmsink's seek while the UI waits for the
+    // RPC. Reconnect the frame stream only after the seek has returned so
+    // picture follows sound without a frozen old frame.
     let _ = ui
         .client
         .call::<OkResult>("player.seek", &SeekParams { position_ms });
     if let Some(display) = ui.display.borrow().as_ref() {
+        let _ = display.set_state(gst::State::Null);
         let _ = display.set_state(gst::State::Playing);
     }
 }
