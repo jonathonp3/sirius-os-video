@@ -12,10 +12,13 @@ use libadwaita as adw;
 use sirius_video_client::Client;
 use sirius_video_protocol::*;
 
+mod player;
+use player::LocalPlayer;
+
 struct Ui {
     client: Client,
     window: adw::ApplicationWindow,
-    video: gtk::Picture,
+    player: RefCell<LocalPlayer>,
     header_title: gtk::Label,
     play_button: gtk::Button,
     previous: gtk::Button,
@@ -32,10 +35,8 @@ struct Ui {
     info: gtk::Label,
     playlist: gtk::ListBox,
     status: gtk::Label,
-    display: RefCell<Option<gst::Pipeline>>,
     seek_source: RefCell<Option<glib::SourceId>>,
     seek_pending: RefCell<Option<i64>>,
-    display_reconnecting: Cell<bool>,
     inhibit: Rc<RefCell<bool>>,
 }
 
@@ -73,71 +74,6 @@ fn build_ui(app: &adw::Application) {
         .build();
     window.set_size_request(900, 600);
 
-    let shortcut_client = client.clone();
-    let shortcut_window = window.clone();
-    let shortcuts = gtk::EventControllerKey::new();
-    shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
-    shortcuts.connect_key_pressed(move |_, key, _, _| match key {
-        gtk::gdk::Key::space => {
-            let state = shortcut_client
-                .call::<PlayerState>("player.state", &EmptyParams {})
-                .ok();
-            let method = if state.as_ref().is_some_and(|state| state.state == "playing") {
-                "player.pause"
-            } else {
-                "player.play"
-            };
-            let _ = shortcut_client.call::<OkResult>(method, &EmptyParams {});
-            glib::Propagation::Stop
-        }
-        gtk::gdk::Key::Left => {
-            if let Ok(state) = shortcut_client.call::<PlayerState>("player.state", &EmptyParams {})
-            {
-                let _ = shortcut_client.call::<OkResult>(
-                    "player.seek",
-                    &SeekParams {
-                        position_ms: (state.position_ms - 5000).max(0),
-                    },
-                );
-            }
-            glib::Propagation::Stop
-        }
-        gtk::gdk::Key::Right => {
-            if let Ok(state) = shortcut_client.call::<PlayerState>("player.state", &EmptyParams {})
-            {
-                let target = if state.duration_ms > 0 {
-                    (state.position_ms + 5000).min(state.duration_ms)
-                } else {
-                    state.position_ms + 5000
-                };
-                let _ = shortcut_client.call::<OkResult>(
-                    "player.seek",
-                    &SeekParams {
-                        position_ms: target,
-                    },
-                );
-            }
-            glib::Propagation::Stop
-        }
-        gtk::gdk::Key::F11 => {
-            if shortcut_window.is_fullscreen() {
-                shortcut_window.unfullscreen();
-            } else {
-                shortcut_window.fullscreen();
-            }
-            glib::Propagation::Stop
-        }
-        gtk::gdk::Key::Escape => {
-            if shortcut_window.is_fullscreen() {
-                shortcut_window.unfullscreen();
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        }
-        _ => glib::Propagation::Proceed,
-    });
-    window.add_controller(shortcuts);
     let saved_size = Rc::new(RefCell::new(Some((window.width(), window.height()))));
     let size_window = window.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
@@ -165,8 +101,8 @@ fn build_ui(app: &adw::Application) {
     let open_files = gtk::Button::with_label("Open files");
     let library_button = gtk::Button::with_label("Library");
     let stop = gtk::Button::with_label("Stop");
-    let playlist_toggle = gtk::ToggleButton::with_label("Hide playlist");
-    playlist_toggle.set_active(true);
+    let playlist_toggle = gtk::ToggleButton::with_label("Show playlist");
+    playlist_toggle.set_active(false);
     playlist_toggle.set_tooltip_text(Some("Show or hide the playlist"));
     let fullscreen = gtk::Button::with_label("Fullscreen");
     let about = gtk::Button::with_label("About");
@@ -184,8 +120,6 @@ fn build_ui(app: &adw::Application) {
     video.add_css_class("video-surface");
     video.set_can_shrink(true);
 
-    // The video is decoded/played by the engine; this client pipeline only
-    // receives the frame stream and paints it with a GTK4 sink.
     let sink = match gst::ElementFactory::make("gtk4paintablesink")
         .name("pictor-sink")
         .property("sync", false)
@@ -197,55 +131,16 @@ fn build_ui(app: &adw::Application) {
             return;
         }
     };
-    let frame_socket = frame_socket_path();
-    let source = match gst::ElementFactory::make("shmsrc")
-        .name("pictor-video")
-        .property("socket-path", frame_socket.to_string_lossy().to_string())
-        .property("is-live", true)
-        .build()
-    {
-        Ok(source) => source,
+    let local_player = match LocalPlayer::new(&sink) {
+        Ok(player) => player,
         Err(error) => {
-            show_error(&format!(
-                "The GStreamer shared-memory plugin is missing.\n\n{error}"
-            ));
+            show_error(&format!("Could not create the video player: {error}"));
             return;
         }
     };
-    let depay = match gst::ElementFactory::make("gdpdepay").build() {
-        Ok(depay) => depay,
-        Err(error) => {
-            show_error(&format!("The GStreamer GDP plugin is missing.\n\n{error}"));
-            return;
-        }
-    };
-    let queue = match gst::ElementFactory::make("queue").build() {
-        Ok(queue) => queue,
-        Err(error) => {
-            show_error(&format!("Could not create display queue: {error}"));
-            return;
-        }
-    };
-    let display_pipeline = gst::Pipeline::new();
-    if let Err(error) = display_pipeline.add_many([&source, &depay, &queue, &sink]) {
-        show_error(&format!("Could not build video display pipeline: {error}"));
-        return;
-    }
-    if let Err(error) = source
-        .link(&depay)
-        .and_then(|_| depay.link(&queue))
-        .and_then(|_| queue.link(&sink))
-    {
-        show_error(&format!("Could not link video display pipeline: {error}"));
-        return;
-    }
     let object = sink.property::<glib::Object>("paintable");
     if let Ok(paintable) = object.downcast::<gtk::gdk::Paintable>() {
         video.set_paintable(Some(&paintable));
-    }
-    if let Err(error) = display_pipeline.set_state(gst::State::Playing) {
-        show_error(&format!("Could not start video display pipeline: {error}"));
-        return;
     }
 
     let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -309,6 +204,7 @@ fn build_ui(app: &adw::Application) {
     content.append(&tracks);
     let playlist_panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
     playlist_panel.set_vexpand(true);
+    playlist_panel.set_visible(false);
     playlist_panel.append(&list_heading);
     playlist_panel.append(&scrolled);
     content.append(&playlist_panel);
@@ -331,7 +227,7 @@ fn build_ui(app: &adw::Application) {
     let ui = Rc::new(Ui {
         client,
         window: window.clone(),
-        video,
+        player: RefCell::new(local_player),
         header_title,
         play_button: play_button.clone(),
         previous: previous.clone(),
@@ -348,15 +244,14 @@ fn build_ui(app: &adw::Application) {
         info,
         playlist,
         status,
-        display: RefCell::new(Some(display_pipeline.clone())),
         seek_source: RefCell::new(None),
         seek_pending: RefCell::new(None),
-        display_reconnecting: Cell::new(false),
         inhibit: Rc::new(RefCell::new(false)),
     });
 
     wire_open(&ui, &open_files);
     wire_transport(&ui, &play_button, &stop, &progress);
+    wire_shortcuts(&ui);
     wire_queue(&ui);
     wire_tracks(&ui);
     wire_library(&ui, &library_button);
@@ -377,6 +272,58 @@ fn build_ui(app: &adw::Application) {
         ControlFlow::Continue
     });
     window.present();
+    window.fullscreen();
+}
+
+fn wire_shortcuts(ui: &Rc<Ui>) {
+    let u = ui.clone();
+    let shortcut_window = ui.window.clone();
+    let controller = gtk::EventControllerKey::new();
+    controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    controller.connect_key_pressed(move |_, key, _, _| match key {
+        gtk::gdk::Key::space => {
+            let state = u.player.borrow().state();
+            if state.state == "playing" {
+                let _ = u.player.borrow().pause();
+            } else {
+                let _ = u.player.borrow().play();
+            }
+            glib::Propagation::Stop
+        }
+        gtk::gdk::Key::Left => {
+            let state = u.player.borrow().state();
+            seek_to(&u, (state.position_ms - 5000).max(0));
+            glib::Propagation::Stop
+        }
+        gtk::gdk::Key::Right => {
+            let state = u.player.borrow().state();
+            let target = if state.duration_ms > 0 {
+                (state.position_ms + 5000).min(state.duration_ms)
+            } else {
+                state.position_ms + 5000
+            };
+            seek_to(&u, target);
+            glib::Propagation::Stop
+        }
+        gtk::gdk::Key::F11 => {
+            if u.window.is_fullscreen() {
+                u.window.unfullscreen();
+            } else {
+                u.window.fullscreen();
+            }
+            glib::Propagation::Stop
+        }
+        gtk::gdk::Key::Escape => {
+            if u.window.is_fullscreen() {
+                u.window.unfullscreen();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        }
+        _ => glib::Propagation::Proceed,
+    });
+    shortcut_window.add_controller(controller);
 }
 
 fn wire_open(ui: &Rc<Ui>, open_files: &gtk::Button) {
@@ -419,32 +366,18 @@ fn wire_library(ui: &Rc<Ui>, button: &gtk::Button) {
 }
 
 fn wire_devices(ui: &Rc<Ui>) {
-    if let Ok(state) = ui
-        .client
-        .call::<PlayerState>("player.state", &EmptyParams {})
-    {
-        ui.volume.set_value(state.volume);
-    }
-    if let Ok(result) = ui
-        .client
-        .call::<PlayerDevicesResult>("player.devices", &EmptyParams {})
-    {
-        let names: Vec<String> = result
-            .devices
-            .iter()
-            .map(|device| device.name.clone())
-            .collect();
-        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let model = gtk::StringList::new(&refs);
-        ui.device.set_model(Some(&model));
-        ui.device.set_selected(0);
-    }
+    let state = ui.player.borrow().state();
+    ui.volume.set_value(state.volume);
+    let devices = ui.player.borrow().devices().unwrap_or_default();
+    let names: Vec<String> = devices.iter().map(|device| device.name.clone()).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let model = gtk::StringList::new(&refs);
+    ui.device.set_model(Some(&model));
+    ui.device.set_selected(0);
     let u = ui.clone();
     ui.device.connect_selected_notify(move |drop| {
         let index = drop.selected() as i64;
-        let _: Result<OkResult, _> = u
-            .client
-            .call("player.set_device", &SetDeviceParams { index });
+        let _ = u.player.borrow().set_device(index);
     });
 }
 
@@ -482,22 +415,17 @@ fn wire_transport(
 ) {
     let u = ui.clone();
     play_button.connect_clicked(move |_| {
-        let state = u
-            .client
-            .call::<PlayerState>("player.state", &EmptyParams {})
-            .ok();
-        let method = if state.as_ref().is_some_and(|state| state.state == "playing") {
-            "player.pause"
+        let state = u.player.borrow().state();
+        if state.state == "playing" {
+            let _ = u.player.borrow().pause();
         } else {
-            "player.play"
-        };
-        let _ = u.client.call::<OkResult>(method, &EmptyParams {});
+            let _ = u.player.borrow().play();
+        }
     });
     let u = ui.clone();
     stop.connect_clicked(move |_| {
-        let _ = u.client.call::<OkResult>("player.stop", &EmptyParams {});
+        let _ = u.player.borrow_mut().stop();
         u.header_title.set_text("Nothing playing");
-        u.video.set_paintable(None::<&gtk::gdk::Paintable>);
     });
     let u = ui.clone();
     progress.connect_change_value(move |_, _, value| {
@@ -509,6 +437,9 @@ fn wire_transport(
         let source = glib::timeout_add_local(std::time::Duration::from_millis(180), move || {
             let position = delayed.seek_pending.borrow_mut().take();
             *delayed.seek_source.borrow_mut() = None;
+            if let Some(position) = delayed.seek_pending.borrow().as_ref() {
+                let _ = position;
+            }
             if let Some(position) = position {
                 seek_to(&delayed, position);
             }
@@ -519,37 +450,24 @@ fn wire_transport(
     });
     let u = ui.clone();
     ui.volume.connect_value_changed(move |scale| {
+        u.player.borrow().set_volume(scale.value());
         let _ = u.client.call::<OkResult>(
-            "player.volume",
-            &VolumeParams {
-                volume: scale.value(),
+            "settings.set",
+            &SettingsSetParams {
+                key: "volume".into(),
+                value: scale.value().to_string(),
             },
         );
     });
 }
 
 fn seek_to(ui: &Rc<Ui>, position_ms: i64) {
-    // Never touch the engine while the display client is being reconnected:
-    // shmsink's seek can block until a client is attached, and the RPC thread
-    // holds the player mutex while it waits. Queue the latest position instead.
-    if ui.display_reconnecting.get() {
-        *ui.seek_pending.borrow_mut() = Some(position_ms);
-        return;
+    if let Err(error) = ui.player.borrow().seek(position_ms) {
+        ui.status.set_text(&format!("Seek failed: {error}"));
     }
-    ui.display_reconnecting.set(true);
-    // Seek the engine while the display client is still attached.
-    let _ = ui
-        .client
-        .call::<OkResult>("player.seek", &SeekParams { position_ms });
-    if let Some(display) = ui.display.borrow().as_ref() {
-        let _ = display.set_state(gst::State::Null);
-        let _ = display.set_state(gst::State::Playing);
-    }
-    ui.display_reconnecting.set(false);
-    // Apply the latest drag position after the reconnected client settles.
     if ui.seek_pending.borrow().is_some() && ui.seek_source.borrow().is_none() {
         let delayed = ui.clone();
-        let source = glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+        let source = glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
             *delayed.seek_source.borrow_mut() = None;
             if let Some(position) = delayed.seek_pending.borrow_mut().take() {
                 seek_to(&delayed, position);
@@ -566,24 +484,14 @@ fn wire_tracks(ui: &Rc<Ui>) {
         if *u.inhibit.borrow() {
             return;
         }
-        let _ = u.client.call::<OkResult>(
-            "player.select_audio",
-            &SelectTrackParams {
-                index: combo.selected() as i64,
-            },
-        );
+        u.player.borrow().set_audio(combo.selected() as i64);
     });
     let u = ui.clone();
     ui.subtitle.connect_selected_notify(move |combo| {
         if *u.inhibit.borrow() {
             return;
         }
-        let _ = u.client.call::<OkResult>(
-            "player.select_subtitle",
-            &SelectTrackParams {
-                index: combo.selected() as i64 - 1,
-            },
-        );
+        u.player.borrow().set_subtitle(combo.selected() as i64 - 1);
     });
 }
 
@@ -665,36 +573,21 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
         ui.status.set_text("Invalid file path");
         return;
     };
-    let ui = ui.clone();
-    if let Err(error) = ui.client.call::<OkResult>(
-        "player.open",
-        &OpenParams {
-            uri: uri.to_string(),
-        },
-    ) {
+    if let Err(error) = ui.player.borrow_mut().open(uri.as_str()) {
         ui.status.set_text(&format!("Open failed: {error}"));
         return;
     }
-    // The shared-memory source stays connected to the old stream at EOS.
-    // Recreate its state after every open so the new media replaces the
-    // previous frame instead of leaving DS9 (or the last frame) on screen.
-    if let Some(display) = ui.display.borrow().as_ref() {
-        let _ = display.set_state(gst::State::Null);
-        let _ = display.set_state(gst::State::Playing);
+    if let Err(error) = ui.player.borrow().play() {
+        ui.status.set_text(&format!("Play failed: {error}"));
+        return;
     }
-    let _ = ui.client.call::<OkResult>("player.play", &EmptyParams {});
     ui.header_title.set_text(
         path.file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .as_ref(),
     );
-    if let Ok(info) = ui.client.call::<MediaInfo>(
-        "media.info",
-        &MediaInfoParams {
-            uri: uri.to_string(),
-        },
-    ) {
+    if let Ok(info) = ui.player.borrow_mut().info(uri.as_str()) {
         let video = match (info.width, info.height) {
             (Some(width), Some(height)) => format!("{width}×{height}"),
             _ => "audio only".into(),
@@ -716,12 +609,7 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
 }
 
 fn poll(ui: &Rc<Ui>) {
-    let Ok(state) = ui
-        .client
-        .call::<PlayerState>("player.state", &EmptyParams {})
-    else {
-        return;
-    };
+    let state = ui.player.borrow().state();
     ui.play_button.set_label(if state.state == "playing" {
         "Pause"
     } else {
@@ -801,14 +689,6 @@ fn format_time(ms: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-fn frame_socket_path() -> PathBuf {
-    if let Ok(path) = std::env::var("SIRIUS_VIDEO_FRAME_SOCKET") {
-        return PathBuf::from(path);
-    }
-    PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
-        .join("sirius-video-frame.sock")
-}
-
 fn last_directory(ui: &Rc<Ui>) -> Option<PathBuf> {
     let result = ui
         .client
@@ -824,12 +704,11 @@ fn last_directory(ui: &Rc<Ui>) -> Option<PathBuf> {
 }
 
 fn remember_directory(ui: &Rc<Ui>, path: &Path) {
-    let value = path.to_string_lossy().to_string();
     let _ = ui.client.call::<OkResult>(
         "settings.set",
         &SettingsSetParams {
             key: "last_directory".into(),
-            value,
+            value: path.to_string_lossy().to_string(),
         },
     );
 }

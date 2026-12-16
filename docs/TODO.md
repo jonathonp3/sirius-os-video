@@ -71,6 +71,7 @@ Test before calling playback complete:
 
 ## Engineering
 
+- [x] Move UI playback into the Pictor process on the local GTK4 sink.
 - [ ] Refactor the GStreamer player behind a `PlaybackBackend` trait.
 - [ ] Add integration tests for protocol playlist and library operations.
 - [ ] Add EOS and auto-advance tests.

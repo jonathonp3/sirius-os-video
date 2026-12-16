@@ -48,6 +48,7 @@ pub struct PlayerState {
     pub current_audio: i64,
     pub current_subtitle: i64,
     pub eos: bool,
+    pub video_caps: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

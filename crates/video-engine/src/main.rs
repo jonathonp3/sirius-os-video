@@ -22,6 +22,7 @@ struct Player {
     eos: Arc<AtomicBool>,
     audio_tracks: Vec<TrackInfo>,
     subtitle_tracks: Vec<TrackInfo>,
+    video_sink: gst::Element,
 }
 
 impl Player {
@@ -40,37 +41,15 @@ impl Player {
             .property("wait-for-connection", false)
             .build()
             .context("creating video sink; install gstreamer1-plugins-bad-free")?;
-        let gdp_pay = gst::ElementFactory::make("gdppay")
-            .build()
-            .context("creating GDP payloader; install gstreamer1-plugins-bad-free")?;
-        // gdppay cannot serialize GStreamer TOC events. MKV files with
-        // chapters emit one, which makes gdpdepay fail and stops the video.
-        // Chapters are not used by Pictor, so drop TOC events before GDP.
-        if let Some(gdp_sink) = gdp_pay.static_pad("sink") {
-            gdp_sink.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, |_, info| {
-                if let Some(gst::PadProbeData::Event(event)) = &info.data {
-                    if matches!(
-                        event.type_(),
-                        gst::EventType::Toc | gst::EventType::TocSelect
-                    ) {
-                        return gst::PadProbeReturn::Drop;
-                    }
-                }
-                gst::PadProbeReturn::Ok
-            });
-        }
         let video_bin = gst::Bin::new();
-        video_bin.add_many([&gdp_pay, &video_sink])?;
-        gdp_pay.link(&video_sink)?;
-        let gdp_sink = gdp_pay
+        video_bin.add(&video_sink)?;
+        let sink_pad = video_sink
             .static_pad("sink")
-            .context("gdppay has no sink pad")?;
-        let ghost = gst::GhostPad::with_target(&gdp_sink)?;
+            .context("shmsink has no sink pad")?;
+        let ghost = gst::GhostPad::with_target(&sink_pad)?;
         video_bin.add_pad(&ghost)?;
         playbin.set_property("video-sink", Some(&video_bin));
-        // Activate the sink directly. playbin lazily prepares its video sink
-        // only when a URI is opened, but the client needs the shared-memory
-        // control socket as soon as the daemon is up.
+        // Activate the bin so shmsink creates its socket at daemon startup.
         video_bin.set_state(gst::State::Ready)?;
         playbin.set_state(gst::State::Ready)?;
         playbin.set_property("volume", 0.8_f64);
@@ -80,6 +59,7 @@ impl Player {
             eos: Arc::new(AtomicBool::new(false)),
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
+            video_sink: video_sink.clone(),
         })
     }
 
@@ -193,6 +173,11 @@ impl Player {
                 }
             }
         }
+        let video_caps = self
+            .video_sink
+            .static_pad("sink")
+            .and_then(|pad| pad.current_caps())
+            .map(|caps| caps.to_string());
         PlayerState {
             state: state.into(),
             uri: self.uri.clone(),
@@ -226,6 +211,7 @@ impl Player {
             current_audio,
             current_subtitle,
             eos: self.eos.load(Ordering::SeqCst),
+            video_caps,
         }
     }
 

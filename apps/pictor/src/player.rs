@@ -1,0 +1,330 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{Context, Result};
+use gstreamer as gst;
+use gstreamer::prelude::*;
+use gstreamer_pbutils::prelude::*;
+use sirius_video_protocol::{AudioDevice, MediaInfo, PlayerState, TrackInfo};
+
+pub struct LocalPlayer {
+    playbin: gst::Element,
+    uri: Option<String>,
+    eos: Arc<AtomicBool>,
+    audio_tracks: Vec<TrackInfo>,
+    subtitle_tracks: Vec<TrackInfo>,
+}
+
+impl LocalPlayer {
+    pub fn new(video_sink: &gst::Element) -> Result<Self> {
+        let playbin = gst::ElementFactory::make("playbin")
+            .build()
+            .context("creating local playbin")?;
+        playbin.set_property("video-sink", Some(video_sink));
+        playbin.set_property("volume", 0.8_f64);
+        playbin.set_state(gst::State::Ready)?;
+        Ok(Self {
+            playbin,
+            uri: None,
+            eos: Arc::new(AtomicBool::new(false)),
+            audio_tracks: Vec::new(),
+            subtitle_tracks: Vec::new(),
+        })
+    }
+
+    pub fn open(&mut self, uri: &str) -> Result<()> {
+        self.eos.store(false, Ordering::SeqCst);
+        self.audio_tracks.clear();
+        self.subtitle_tracks.clear();
+        if let Some(bus) = self.playbin.bus() {
+            while bus.pop().is_some() {}
+        }
+        self.playbin.set_state(gst::State::Ready)?;
+        self.playbin.set_property("uri", uri);
+        self.uri = Some(uri.to_string());
+        self.playbin.set_state(gst::State::Paused)?;
+        Ok(())
+    }
+
+    pub fn play(&self) -> Result<()> {
+        self.playbin.set_state(gst::State::Playing)?;
+        Ok(())
+    }
+
+    pub fn pause(&self) -> Result<()> {
+        self.playbin.set_state(gst::State::Paused)?;
+        Ok(())
+    }
+
+    pub fn stop(&mut self) -> Result<()> {
+        self.eos.store(false, Ordering::SeqCst);
+        self.playbin.set_state(gst::State::Ready)?;
+        self.uri = None;
+        Ok(())
+    }
+
+    pub fn seek(&self, position_ms: i64) -> Result<()> {
+        self.playbin.seek_simple(
+            gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+            gst::ClockTime::from_mseconds(position_ms.max(0) as u64),
+        )?;
+        Ok(())
+    }
+
+    pub fn set_volume(&self, volume: f64) {
+        self.playbin.set_property("volume", volume.clamp(0.0, 1.0));
+    }
+
+    pub fn volume(&self) -> f64 {
+        self.playbin.property::<f64>("volume")
+    }
+
+    pub fn devices(&self) -> Result<Vec<AudioDevice>> {
+        let monitor = gst::DeviceMonitor::new();
+        monitor.add_filter(Some("Audio/Sink"), None);
+        monitor.start()?;
+        let result = monitor
+            .devices()
+            .iter()
+            .enumerate()
+            .map(|(index, device)| AudioDevice {
+                index: index as i64,
+                name: device.display_name().to_string(),
+                is_default: index == 0,
+            })
+            .collect();
+        monitor.stop();
+        Ok(result)
+    }
+
+    pub fn set_device(&self, index: i64) -> Result<()> {
+        let monitor = gst::DeviceMonitor::new();
+        monitor.add_filter(Some("Audio/Sink"), None);
+        monitor.start()?;
+        let devices = monitor.devices();
+        let device = devices
+            .iter()
+            .nth(index as usize)
+            .ok_or_else(|| anyhow::anyhow!("audio device not found"))?;
+        let sink = device
+            .create_element(None)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        self.playbin.set_property("audio-sink", Some(&sink));
+        monitor.stop();
+        Ok(())
+    }
+
+    pub fn state(&self) -> PlayerState {
+        let current = self.playbin.current_state();
+        let state = match current {
+            gst::State::Playing => "playing",
+            gst::State::Paused => "paused",
+            gst::State::Ready => "ready",
+            _ => "stopped",
+        };
+        let position = self
+            .playbin
+            .query_position::<gst::ClockTime>()
+            .map(|t| t.mseconds() as i64)
+            .unwrap_or(0);
+        let duration = self
+            .playbin
+            .query_duration::<gst::ClockTime>()
+            .map(|t| t.mseconds() as i64)
+            .unwrap_or(0);
+        let n_audio = self.playbin.property::<i32>("n-audio") as i64;
+        let n_text = self.playbin.property::<i32>("n-text") as i64;
+        let current_audio = self.playbin.property::<i32>("current-audio") as i64;
+        let current_subtitle = self.playbin.property::<i32>("current-text") as i64;
+        if let Some(bus) = self.playbin.bus() {
+            while let Some(message) = bus.pop() {
+                if matches!(message.view(), gst::MessageView::Eos(_)) {
+                    self.eos.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        PlayerState {
+            state: state.into(),
+            uri: self.uri.clone(),
+            position_ms: position,
+            duration_ms: duration,
+            volume: self.volume(),
+            audio_tracks: if self.audio_tracks.is_empty() {
+                (0..n_audio)
+                    .map(|index| TrackInfo {
+                        index,
+                        label: format!("Audio {}", index + 1),
+                        language: None,
+                        codec: None,
+                    })
+                    .collect()
+            } else {
+                self.audio_tracks.clone()
+            },
+            subtitle_tracks: if self.subtitle_tracks.is_empty() {
+                (0..n_text)
+                    .map(|index| TrackInfo {
+                        index,
+                        label: format!("Subtitle {}", index + 1),
+                        language: None,
+                        codec: None,
+                    })
+                    .collect()
+            } else {
+                self.subtitle_tracks.clone()
+            },
+            current_audio,
+            current_subtitle,
+            eos: self.eos.load(Ordering::SeqCst),
+            video_caps: None,
+        }
+    }
+
+    pub fn set_audio(&self, index: i64) {
+        self.playbin.set_property("current-audio", index as i32);
+    }
+
+    pub fn set_subtitle(&self, index: i64) {
+        self.playbin.set_property("current-text", index as i32);
+    }
+
+    pub fn info(&mut self, uri: &str) -> Result<MediaInfo> {
+        let discoverer = gstreamer_pbutils::Discoverer::new(gst::ClockTime::from_seconds(5))?;
+        let info = discoverer.discover_uri(uri)?;
+        let videos = info.video_streams();
+        let audios = info.audio_streams();
+        let video = videos.first();
+        let audio = audios.first();
+        let video_codec = video.and_then(|stream| stream.caps()).and_then(|caps| {
+            caps.structure(0)
+                .map(|structure| structure.name().to_string())
+        });
+        let audio_codec = audio.and_then(|stream| stream.caps()).and_then(|caps| {
+            caps.structure(0)
+                .map(|structure| structure.name().to_string())
+        });
+        let audio_tracks: Vec<TrackInfo> = info
+            .audio_streams()
+            .iter()
+            .enumerate()
+            .map(|(index, stream)| {
+                let codec = codec_name(stream.caps());
+                let language = stream.language().map(|value| value.to_string());
+                TrackInfo {
+                    index: index as i64,
+                    label: track_label(
+                        language.as_deref(),
+                        codec.as_deref(),
+                        Some(stream.channels()),
+                    ),
+                    language,
+                    codec,
+                }
+            })
+            .collect();
+        let subtitle_tracks: Vec<TrackInfo> = info
+            .subtitle_streams()
+            .iter()
+            .enumerate()
+            .map(|(index, stream)| {
+                let codec = codec_name(stream.caps());
+                let language = stream.language().map(|value| value.to_string());
+                TrackInfo {
+                    index: index as i64,
+                    label: track_label(language.as_deref(), codec.as_deref(), None),
+                    language,
+                    codec,
+                }
+            })
+            .collect();
+        let result = MediaInfo {
+            duration_ms: info.duration().map(|v| v.mseconds() as i64).unwrap_or(0),
+            video_codec,
+            audio_codec,
+            width: video.map(|stream| stream.width() as i32),
+            height: video.map(|stream| stream.height() as i32),
+            frame_rate: None,
+            bitrate: video.map(|stream| stream.bitrate() as u64),
+            audio_channels: audio.map(|stream| stream.channels()),
+            sample_rate: audio.map(|stream| stream.sample_rate()),
+            subtitle_languages: info
+                .subtitle_streams()
+                .iter()
+                .filter_map(|stream| stream.language().map(|language| language.to_string()))
+                .collect(),
+            audio_tracks,
+            subtitle_tracks,
+        };
+        self.audio_tracks = result.audio_tracks.clone();
+        self.subtitle_tracks = result.subtitle_tracks.clone();
+        Ok(result)
+    }
+}
+
+fn codec_name(caps: Option<gst::Caps>) -> Option<String> {
+    let name = caps?.structure(0)?.name().to_string();
+    Some(match name.as_str() {
+        "audio/x-aac" => "AAC".into(),
+        "audio/mpeg" | "audio/x-mp3" => "MP3".into(),
+        "audio/x-ac3" => "AC-3".into(),
+        "audio/x-eac3" => "E-AC-3".into(),
+        "audio/x-dts" => "DTS".into(),
+        "audio/x-opus" => "Opus".into(),
+        "audio/x-vorbis" => "Vorbis".into(),
+        "audio/x-flac" => "FLAC".into(),
+        "audio/x-raw" => "PCM".into(),
+        "application/x-subrip" => "SubRip".into(),
+        "text/x-ass" => "ASS".into(),
+        "text/x-ssa" => "SSA".into(),
+        "text/vtt" => "WebVTT".into(),
+        "text/x-raw" => "Text".into(),
+        other => other.to_string(),
+    })
+}
+
+fn language_name(language: Option<&str>) -> String {
+    let Some(language) = language else {
+        return "Unknown language".into();
+    };
+    let code = language
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(language)
+        .to_ascii_lowercase();
+    match code.as_str() {
+        "en" | "eng" => "English",
+        "fr" | "fra" | "fre" => "French",
+        "de" | "deu" | "ger" => "German",
+        "es" | "spa" => "Spanish",
+        "it" | "ita" => "Italian",
+        "pt" | "por" => "Portuguese",
+        "nl" | "nld" | "dut" => "Dutch",
+        "sv" | "swe" => "Swedish",
+        "no" | "nor" => "Norwegian",
+        "da" | "dan" => "Danish",
+        "fi" | "fin" => "Finnish",
+        "pl" | "pol" => "Polish",
+        "ru" | "rus" => "Russian",
+        "uk" | "ukr" => "Ukrainian",
+        "ja" | "jpn" => "Japanese",
+        "zh" | "zho" | "chi" => "Chinese",
+        "ko" | "kor" => "Korean",
+        "ar" | "ara" => "Arabic",
+        "hi" | "hin" => "Hindi",
+        "tr" | "tur" => "Turkish",
+        "und" => "Undetermined",
+        _ => language,
+    }
+    .into()
+}
+
+fn track_label(language: Option<&str>, codec: Option<&str>, channels: Option<u32>) -> String {
+    let mut parts = vec![language_name(language)];
+    if let Some(codec) = codec {
+        parts.push(codec.to_string());
+    }
+    if let Some(channels) = channels.filter(|channels| *channels > 0) {
+        parts.push(format!("{channels} ch"));
+    }
+    parts.join(" · ")
+}
