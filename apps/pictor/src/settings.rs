@@ -122,8 +122,96 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
             set_setting(&u.client, "decode_mode", mode.setting_value());
             apply_decode_mode(mode);
             if let Err(error) = u.player.borrow_mut().reload_for_decode_mode() {
-                eprintln!("PICTOR_DECODE_RELOAD_ERROR: {error}");
+                eprintln!("decode reload failed: {error}");
             }
+        });
+    }
+
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    content.append(&section("SUBTITLES"));
+    let auto_load_subtitles = gtk::Switch::new();
+    auto_load_subtitles.set_active(ui.auto_load_subtitles.get());
+    auto_load_subtitles.set_halign(gtk::Align::End);
+    content.append(&row("Load matching subtitle files", &auto_load_subtitles));
+    let subtitle_note = gtk::Label::new(Some(
+        "A same-name .srt, .vtt, .ass or .ssa file next to the video is loaded automatically.",
+    ));
+    subtitle_note.set_xalign(0.0);
+    subtitle_note.set_wrap(true);
+    subtitle_note.add_css_class("dim-label");
+    content.append(&subtitle_note);
+    {
+        let u = ui.clone();
+        auto_load_subtitles.connect_active_notify(move |switch| {
+            let enabled = switch.is_active();
+            u.auto_load_subtitles.set(enabled);
+            set_setting(
+                &u.client,
+                "auto_load_subtitles",
+                if enabled { "1" } else { "0" },
+            );
+        });
+    }
+    let subtitle_style = ui.player.borrow().subtitle_style();
+    let font_size_label = gtk::Label::new(Some("Subtitle font size"));
+    font_size_label.set_xalign(0.0);
+    let font_size =
+        gtk::DropDown::from_strings(&["Default", "Small", "Medium", "Large", "Extra large"]);
+    const SUBTITLE_FONT_SIZES: [i32; 5] = [0, 18, 24, 30, 36];
+    let font_size_index = SUBTITLE_FONT_SIZES
+        .iter()
+        .position(|size| *size == subtitle_style.font_size)
+        .unwrap_or(0) as u32;
+    font_size.set_selected(font_size_index);
+    content.append(&font_size_label);
+    content.append(&font_size);
+    {
+        let u = ui.clone();
+        font_size.connect_selected_notify(move |drop| {
+            let Some(size) = SUBTITLE_FONT_SIZES.get(drop.selected() as usize) else {
+                return;
+            };
+            let mut style = u.player.borrow().subtitle_style();
+            if style.font_size == *size {
+                return;
+            }
+            style.font_size = *size;
+            u.player.borrow_mut().set_subtitle_style(style);
+            set_setting(&u.client, "subtitle_font_size", size.to_string());
+        });
+    }
+    let outline = gtk::Switch::new();
+    outline.set_active(subtitle_style.outline);
+    outline.set_halign(gtk::Align::End);
+    content.append(&row("Subtitle outline", &outline));
+    {
+        let u = ui.clone();
+        outline.connect_active_notify(move |switch| {
+            let mut style = u.player.borrow().subtitle_style();
+            style.outline = switch.is_active();
+            u.player.borrow_mut().set_subtitle_style(style);
+            set_setting(
+                &u.client,
+                "subtitle_outline",
+                if style.outline { "1" } else { "0" },
+            );
+        });
+    }
+    let background = gtk::Switch::new();
+    background.set_active(subtitle_style.background);
+    background.set_halign(gtk::Align::End);
+    content.append(&row("Subtitle background", &background));
+    {
+        let u = ui.clone();
+        background.connect_active_notify(move |switch| {
+            let mut style = u.player.borrow().subtitle_style();
+            style.background = switch.is_active();
+            u.player.borrow_mut().set_subtitle_style(style);
+            set_setting(
+                &u.client,
+                "subtitle_background",
+                if style.background { "1" } else { "0" },
+            );
         });
     }
 

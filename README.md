@@ -52,13 +52,15 @@ Implemented:
 - Playlist reorder with Up/Down buttons, multi-remove and search/filter
 - Recently played list, folder refresh, delete confirmation and a visible queue indicator
 - Playback speed, subtitle delay and external subtitle loading
+- Auto-load matching sidecar subtitles, with font-size, outline and background controls
+- Seek preview shows the target time and chapter while scrubbing
 - Chapter markers with previous/next navigation and a chapter picker
 
 Still to do:
 
 - Hardware decode verification across GPU vendors and codec-matrix coverage
 - Audio-only playback verification and long-playback/seek-near-end coverage
-- Seek preview/grace and long seek sequences
+- Verify long seek sequences and near-end-of-stream behavior
 - GNOME default-player verification and clean-machine packaging checks
 - See [docs/TODO.md](docs/TODO.md) for the current backlog
 
@@ -67,16 +69,16 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.7.0.AppImage
-Pictor-0.7.0.AppImage.zsync
-Pictor-0.7.0.AppImage.sha256
+Pictor-0.8.0.AppImage
+Pictor-0.8.0.AppImage.zsync
+Pictor-0.8.0.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.7.0.AppImage
-./Pictor-0.7.0.AppImage
+chmod +x Pictor-0.8.0.AppImage
+./Pictor-0.8.0.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.

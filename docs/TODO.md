@@ -10,7 +10,9 @@ Updated 2026-12-17. This is the running list of unfinished work and follow-ups.
 - [ ] Test audio-only files and audio-only playlists.
 - [x] Debounce drag seeks and reconnect the display stream after seeking.
 - [x] Seek the engine before reconnecting the display so drag-seek does not freeze the daemon.
-- [ ] Add seek preview/grace handling and verify long seek sequences.
+- [x] Add seek preview/grace handling for the target time and chapter while scrubbing.
+- [ ] Verify long seek sequences and near-end-of-stream behavior.
+- [x] Add subtitle appearance controls (font size, outline, background) and matching sidecar auto-loading.
 - [x] Add playback speed controls.
 - [x] Add subtitle delay controls.
 - [x] Add external subtitle loading.

@@ -20,7 +20,7 @@ thread_local! {
 }
 
 mod player;
-use player::{ActiveDecoder, Chapter, DecodeMode, LocalPlayer, apply_decode_mode};
+use player::{ActiveDecoder, Chapter, DecodeMode, LocalPlayer, SubtitleStyle, apply_decode_mode};
 mod mpris;
 use mpris::{Command as MprisCommand, MprisSnapshot};
 mod settings;
@@ -96,6 +96,7 @@ struct Ui {
     resume_enabled: Rc<Cell<bool>>,
     close_to_tray: Rc<Cell<bool>>,
     decode_mode: Rc<Cell<DecodeMode>>,
+    auto_load_subtitles: Rc<Cell<bool>>,
     tray_ready: bool,
     mpris_snapshot: Arc<Mutex<MprisSnapshot>>,
     mpris_commands: RefCell<Receiver<MprisCommand>>,
@@ -168,6 +169,10 @@ fn build_ui(app: &adw::Application) {
     let close_to_tray = setting_bool(&client, "close_to_tray", false);
     let decode_mode = DecodeMode::from_setting(setting_string(&client, "decode_mode").as_deref());
     apply_decode_mode(decode_mode);
+    let auto_load_subtitles = setting_bool(&client, "auto_load_subtitles", true);
+    let subtitle_font_size = setting_f64(&client, "subtitle_font_size", 0.0).round() as i32;
+    let subtitle_outline = setting_bool(&client, "subtitle_outline", true);
+    let subtitle_background = setting_bool(&client, "subtitle_background", false);
     let playback_rate = setting_f64(&client, "playback_rate", 1.0);
     let subtitle_delay_ms = setting_f64(&client, "subtitle_delay_ms", 0.0).round() as i64;
     let remember_window_flag = Rc::new(Cell::new(remember_window));
@@ -287,6 +292,11 @@ fn build_ui(app: &adw::Application) {
     local_player.set_volume(setting_f64(&client, "volume", 0.8));
     let _ = local_player.set_rate(playback_rate);
     local_player.set_subtitle_delay(subtitle_delay_ms);
+    local_player.set_subtitle_style(SubtitleStyle {
+        font_size: subtitle_font_size,
+        outline: subtitle_outline,
+        background: subtitle_background,
+    });
     let object = sink.property::<glib::Object>("paintable");
     if let Ok(paintable) = object.downcast::<gtk::gdk::Paintable>() {
         video.set_paintable(Some(&paintable));
@@ -448,6 +458,7 @@ fn build_ui(app: &adw::Application) {
         resume_enabled: Rc::new(Cell::new(resume_enabled)),
         close_to_tray: Rc::new(Cell::new(close_to_tray)),
         decode_mode: Rc::new(Cell::new(decode_mode)),
+        auto_load_subtitles: Rc::new(Cell::new(auto_load_subtitles)),
         tray_ready,
         mpris_snapshot,
         mpris_commands: RefCell::new(mpris_commands),
@@ -1297,9 +1308,13 @@ fn wire_playback_extras(ui: &Rc<Ui>, load_subtitle: &gtk::Button) {
                 ui.status.set_text("Invalid subtitle path");
                 return;
             };
-            ui.player.borrow().set_subtitle_file(&uri);
-            ui.status
-                .set_text(&format!("Loaded subtitle {}", path.display()));
+            if let Err(error) = ui.player.borrow_mut().set_subtitle_file(&uri) {
+                ui.status
+                    .set_text(&format!("Subtitle load failed: {error}"));
+            } else {
+                ui.status
+                    .set_text(&format!("Loaded subtitle {}", path.display()));
+            }
         });
     });
 }
@@ -1400,6 +1415,38 @@ fn open_file(ui: &Rc<Ui>, path: &std::path::Path) {
     open_path(ui, path);
 }
 
+fn find_matching_subtitle(path: &std::path::Path) -> Option<PathBuf> {
+    let stem = path.file_stem()?.to_string_lossy();
+    let directory = path.parent()?;
+    let mut candidates = Vec::new();
+    for entry in std::fs::read_dir(directory).ok()?.flatten() {
+        let candidate = entry.path();
+        if !candidate.is_file() {
+            continue;
+        }
+        let Some(candidate_stem) = candidate.file_stem() else {
+            continue;
+        };
+        if candidate_stem.to_string_lossy() != stem {
+            continue;
+        }
+        let Some(extension) = candidate.extension() else {
+            continue;
+        };
+        let extension = extension.to_string_lossy().to_ascii_lowercase();
+        if let Some(index) = ["srt", "vtt", "ass", "ssa"]
+            .iter()
+            .position(|candidate| *candidate == extension)
+        {
+            candidates.push((index, candidate));
+        }
+    }
+    candidates
+        .into_iter()
+        .min_by_key(|(index, _)| *index)
+        .map(|(_, candidate)| candidate)
+}
+
 fn open_paths(ui: &Rc<Ui>, paths: &[PathBuf]) {
     let paths: Vec<PathBuf> = {
         let mut seen = HashSet::new();
@@ -1447,7 +1494,19 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
         ui.status.set_text("Invalid file path");
         return;
     };
-    if let Err(error) = ui.player.borrow_mut().open(uri.as_str()) {
+    let matched_subtitle = if ui.auto_load_subtitles.get() {
+        find_matching_subtitle(path)
+    } else {
+        None
+    };
+    let subtitle_uri = matched_subtitle
+        .as_ref()
+        .and_then(|subtitle| gst::glib::filename_to_uri(subtitle, None).ok());
+    if let Err(error) = ui
+        .player
+        .borrow_mut()
+        .open(uri.as_str(), subtitle_uri.as_deref())
+    {
         ui.status.set_text(&format!("Open failed: {error}"));
         return;
     }
@@ -1505,6 +1564,12 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
         ui.status.set_text(&format!("Play failed: {error}"));
         return;
     }
+    if let Some(subtitle) = matched_subtitle {
+        ui.status.set_text(&format!(
+            "Auto-loaded subtitle: {}",
+            subtitle.file_name().unwrap_or_default().to_string_lossy()
+        ));
+    }
     remember_recent(ui, path);
     let title = info
         .as_ref()
@@ -1550,11 +1615,24 @@ fn poll(ui: &Rc<Ui>) {
     if ui.seek_pending.borrow().is_none() && !ui.progress.has_focus() {
         ui.progress.set_value(state.position_ms as f64);
     }
-    ui.time.set_text(&format!(
+    let pending_position = *ui.seek_pending.borrow();
+    let display_position = pending_position.unwrap_or(state.position_ms);
+    let mut time_text = format!(
         "{} / {}",
-        format_time(state.position_ms),
+        format_time(display_position),
         format_time(state.duration_ms)
-    ));
+    );
+    if pending_position.is_some() {
+        let chapters = ui.player.borrow().chapters();
+        if let Some(chapter) = chapters
+            .iter()
+            .rev()
+            .find(|chapter| chapter.start_ms <= display_position)
+        {
+            time_text.push_str(&format!(" · {}", chapter.title));
+        }
+    }
+    ui.time.set_text(&time_text);
     if state.eos {
         if !ui.eos_handled.get() {
             ui.eos_handled.set(true);

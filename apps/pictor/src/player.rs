@@ -21,6 +21,23 @@ pub struct ActiveDecoder {
     pub hardware: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct SubtitleStyle {
+    pub font_size: i32,
+    pub outline: bool,
+    pub background: bool,
+}
+
+impl Default for SubtitleStyle {
+    fn default() -> Self {
+        Self {
+            font_size: 0,
+            outline: true,
+            background: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DecodeMode {
     #[default]
@@ -135,13 +152,13 @@ pub fn apply_decode_mode(mode: DecodeMode) {
 
 pub struct LocalPlayer {
     playbin: gst::Element,
-    subtitle_sink: gst::Element,
     uri: Option<String>,
     eos: Arc<AtomicBool>,
     audio_tracks: Vec<TrackInfo>,
     subtitle_tracks: Vec<TrackInfo>,
     rate: f64,
     chapters: RefCell<Vec<Chapter>>,
+    subtitle_style: RefCell<SubtitleStyle>,
 }
 
 impl LocalPlayer {
@@ -149,26 +166,22 @@ impl LocalPlayer {
         let playbin = gst::ElementFactory::make("playbin")
             .build()
             .context("creating local playbin")?;
-        let subtitle_sink = gst::ElementFactory::make("subtitleoverlay")
-            .build()
-            .context("creating subtitle overlay")?;
         playbin.set_property("video-sink", Some(video_sink));
-        playbin.set_property("text-sink", Some(&subtitle_sink));
         playbin.set_property("volume", 0.8_f64);
         playbin.set_state(gst::State::Ready)?;
         Ok(Self {
             playbin,
-            subtitle_sink,
             uri: None,
             eos: Arc::new(AtomicBool::new(false)),
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
             rate: 1.0,
             chapters: RefCell::new(Vec::new()),
+            subtitle_style: RefCell::new(SubtitleStyle::default()),
         })
     }
 
-    pub fn open(&mut self, uri: &str) -> Result<()> {
+    pub fn open(&mut self, uri: &str, subtitle_uri: Option<&str>) -> Result<()> {
         self.eos.store(false, Ordering::SeqCst);
         self.audio_tracks.clear();
         self.subtitle_tracks.clear();
@@ -178,7 +191,7 @@ impl LocalPlayer {
         }
         self.playbin.set_state(gst::State::Ready)?;
         self.playbin.set_property("uri", uri);
-        self.playbin.set_property("suburi", None::<&str>);
+        self.playbin.set_property("suburi", subtitle_uri);
         self.uri = Some(uri.to_string());
         self.playbin.set_state(gst::State::Paused)?;
         Ok(())
@@ -247,13 +260,51 @@ impl LocalPlayer {
 
     pub fn set_subtitle_delay(&mut self, delay_ms: i64) {
         let delay_ms = delay_ms.clamp(-60_000, 60_000);
-        let _ = self
-            .subtitle_sink
-            .set_property("subtitle-ts-offset", delay_ms * 1_000_000);
+        self.playbin
+            .set_property("text-offset", delay_ms * 1_000_000);
     }
 
-    pub fn set_subtitle_file(&self, uri: &str) {
-        self.playbin.set_property("suburi", Some(uri));
+    pub fn subtitle_style(&self) -> SubtitleStyle {
+        *self.subtitle_style.borrow()
+    }
+
+    pub fn set_subtitle_style(&mut self, style: SubtitleStyle) {
+        *self.subtitle_style.borrow_mut() = style;
+        self.apply_subtitle_style();
+    }
+
+    fn subtitle_renderer(&self) -> Option<gst::Element> {
+        let bin = self.playbin.downcast_ref::<gst::Bin>()?;
+        bin.iterate_recurse()
+            .into_iter()
+            .filter_map(Result::ok)
+            .find(|element| {
+                element
+                    .factory()
+                    .map(|factory| factory.name() == "textoverlay")
+                    .unwrap_or(false)
+            })
+    }
+
+    fn apply_subtitle_style(&self) {
+        let style = *self.subtitle_style.borrow();
+        let font = (style.font_size > 0).then(|| format!("Sans Bold {}", style.font_size));
+        self.playbin
+            .set_property("subtitle-font-desc", font.as_deref());
+        if let Some(renderer) = self.subtitle_renderer() {
+            renderer.set_property("draw-outline", style.outline);
+            renderer.set_property("shaded-background", style.background);
+            if style.background {
+                renderer.set_property("shading-value", 160u32);
+            }
+            if let Some(font) = font.as_deref() {
+                renderer.set_property("font-desc", font);
+            }
+        }
+    }
+
+    pub fn set_subtitle_file(&mut self, uri: &str) -> Result<()> {
+        self.restart(Some(uri.to_string()))
     }
 
     pub fn chapters(&self) -> Vec<Chapter> {
@@ -286,6 +337,11 @@ impl LocalPlayer {
     }
 
     pub fn reload_for_decode_mode(&mut self) -> Result<()> {
+        let suburi = self.playbin.property::<Option<String>>("current-suburi");
+        self.restart(suburi)
+    }
+
+    fn restart(&mut self, suburi: Option<String>) -> Result<()> {
         let Some(uri) = self.uri.clone() else {
             return Ok(());
         };
@@ -295,7 +351,6 @@ impl LocalPlayer {
             .query_position::<gst::ClockTime>()
             .map(|time| time.mseconds() as i64)
             .unwrap_or(0);
-        let suburi = self.playbin.property::<Option<String>>("suburi");
         let current_audio = self.playbin.property::<i32>("current-audio");
         let current_text = self.playbin.property::<i32>("current-text");
         if let Some(bus) = self.playbin.bus() {
@@ -410,6 +465,9 @@ impl LocalPlayer {
                     _ => {}
                 }
             }
+        }
+        if n_text > 0 {
+            self.apply_subtitle_style();
         }
         PlayerState {
             state: state.into(),

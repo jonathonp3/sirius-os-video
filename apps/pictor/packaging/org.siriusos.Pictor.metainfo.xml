@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.0" date="2026-12-17">
+      <description><p>Add seek preview for the target time and chapter while scrubbing, auto-load matching sidecar subtitles, and subtitle font/outline/background controls. Fix subtitle delay to use playbin's active subtitle renderer.</p></description>
+    </release>
     <release version="0.7.0" date="2026-12-17">
       <description><p>Add video decoder selection (Auto, Prefer hardware, Software only), immediate decoder switching while preserving playback position, and active-decoder reporting in Tools.</p></description>
     </release>
