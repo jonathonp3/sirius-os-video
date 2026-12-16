@@ -37,23 +37,25 @@ Still to do:
 - Full playlist remove/reorder UI in the Library window
 - Subtitle language labels and external subtitle files
 - Tray integration and MPRIS
-- AppImage packaging and release pipeline
+- Playback speed, subtitle delay and search
+- File-manager Open With integration and GNOME menu verification
+- See [docs/TODO.md](docs/TODO.md) for the current backlog
 
 ## AppImage
 
 The first Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.3.4.AppImage
-Pictor-0.3.4.AppImage.zsync
-Pictor-0.3.4.AppImage.sha256
+Pictor-0.4.0.AppImage
+Pictor-0.4.0.AppImage.zsync
+Pictor-0.4.0.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.3.4.AppImage
-./Pictor-0.3.4.AppImage
+chmod +x Pictor-0.4.0.AppImage
+./Pictor-0.4.0.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.

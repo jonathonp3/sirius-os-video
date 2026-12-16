@@ -9,4 +9,5 @@ Terminal=false
 StartupNotify=true
 StartupWMClass=org.siriusos.Pictor
 Categories=AudioVideo;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/webm;video/ogg;video/x-msvideo;video/mpeg;video/quicktime;video/mp2t;video/x-m4v;audio/mpeg;audio/mp4;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/wav;audio/x-wav;
 Keywords=video;player;movie;media;playlist;subtitle;

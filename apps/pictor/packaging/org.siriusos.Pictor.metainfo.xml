@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.4.0" date="2026-12-16">
+      <description><p>Improve HEVC/VP9 playback stability, add playlist next/previous and EOS auto-advance, and add desktop MIME associations.</p></description>
+    </release>
     <release version="0.3.4" date="2026-12-16">
       <description><p>Use the host GStreamer plugin stack instead of bundling mismatched plugin builds.</p></description>
     </release>
@@ -35,4 +38,9 @@
     </release>
   </releases>
   <content_rating type="oars-1.1"/>
+  <mimetypes>
+    <mimetype>video/mp4</mimetype>
+    <mimetype>video/x-matroska</mimetype>
+    <mimetype>video/webm</mimetype>
+  </mimetypes>
 </component>

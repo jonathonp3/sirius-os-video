@@ -19,6 +19,7 @@ use gstreamer_pbutils::prelude::*;
 struct Player {
     playbin: gst::Element,
     uri: Option<String>,
+    eos: Arc<AtomicBool>,
 }
 
 impl Player {
@@ -71,10 +72,18 @@ impl Player {
         video_bin.set_state(gst::State::Ready)?;
         playbin.set_state(gst::State::Ready)?;
         playbin.set_property("volume", 0.8_f64);
-        Ok(Self { playbin, uri: None })
+        Ok(Self {
+            playbin,
+            uri: None,
+            eos: Arc::new(AtomicBool::new(false)),
+        })
     }
 
     fn open(&mut self, uri: &str) -> Result<()> {
+        self.eos.store(false, Ordering::SeqCst);
+        if let Some(bus) = self.playbin.bus() {
+            while bus.pop().is_some() {}
+        }
         self.playbin.set_state(gst::State::Ready)?;
         self.playbin.set_property("uri", uri);
         self.uri = Some(uri.to_string());
@@ -93,6 +102,7 @@ impl Player {
     }
 
     fn stop(&mut self) -> Result<()> {
+        self.eos.store(false, Ordering::SeqCst);
         self.playbin.set_state(gst::State::Ready)?;
         self.uri = None;
         Ok(())
@@ -170,6 +180,13 @@ impl Player {
         let n_text = self.playbin.property::<i32>("n-text") as i64;
         let current_audio = self.playbin.property::<i32>("current-audio") as i64;
         let current_subtitle = self.playbin.property::<i32>("current-text") as i64;
+        if let Some(bus) = self.playbin.bus() {
+            while let Some(message) = bus.pop() {
+                if matches!(message.view(), gst::MessageView::Eos(_)) {
+                    self.eos.store(true, Ordering::SeqCst);
+                }
+            }
+        }
         PlayerState {
             state: state.into(),
             uri: self.uri.clone(),
@@ -194,6 +211,7 @@ impl Player {
                 .collect(),
             current_audio,
             current_subtitle,
+            eos: self.eos.load(Ordering::SeqCst),
         }
     }
 

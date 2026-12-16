@@ -47,6 +47,7 @@ pub struct PlayerState {
     pub subtitle_tracks: Vec<TrackInfo>,
     pub current_audio: i64,
     pub current_subtitle: i64,
+    pub eos: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

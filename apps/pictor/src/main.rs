@@ -1,5 +1,5 @@
 use gtk4 as gtk;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -18,6 +18,11 @@ struct Ui {
     video: gtk::Picture,
     header_title: gtk::Label,
     play_button: gtk::Button,
+    previous: gtk::Button,
+    next: gtk::Button,
+    queue: RefCell<Vec<PlaylistItem>>,
+    queue_index: Cell<usize>,
+    eos_handled: Cell<bool>,
     progress: gtk::Scale,
     time: gtk::Label,
     volume: gtk::Scale,
@@ -175,6 +180,7 @@ fn build_ui(app: &adw::Application) {
     // receives the frame stream and paints it with a GTK4 sink.
     let sink = match gst::ElementFactory::make("gtk4paintablesink")
         .name("pictor-sink")
+        .property("sync", false)
         .build()
     {
         Ok(sink) => sink,
@@ -205,12 +211,23 @@ fn build_ui(app: &adw::Application) {
             return;
         }
     };
+    let queue = match gst::ElementFactory::make("queue").build() {
+        Ok(queue) => queue,
+        Err(error) => {
+            show_error(&format!("Could not create display queue: {error}"));
+            return;
+        }
+    };
     let display_pipeline = gst::Pipeline::new();
-    if let Err(error) = display_pipeline.add_many([&source, &depay, &sink]) {
+    if let Err(error) = display_pipeline.add_many([&source, &depay, &queue, &sink]) {
         show_error(&format!("Could not build video display pipeline: {error}"));
         return;
     }
-    if let Err(error) = source.link(&depay).and_then(|_| depay.link(&sink)) {
+    if let Err(error) = source
+        .link(&depay)
+        .and_then(|_| depay.link(&queue))
+        .and_then(|_| queue.link(&sink))
+    {
         show_error(&format!("Could not link video display pipeline: {error}"));
         return;
     }
@@ -224,7 +241,9 @@ fn build_ui(app: &adw::Application) {
     }
 
     let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let previous = gtk::Button::with_label("Previous");
     let play_button = gtk::Button::with_label("Play");
+    let next = gtk::Button::with_label("Next");
     let progress = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 1.0);
     progress.set_hexpand(true);
     progress.set_draw_value(false);
@@ -233,7 +252,9 @@ fn build_ui(app: &adw::Application) {
     volume.set_size_request(120, -1);
     volume.set_draw_value(false);
     volume.set_value(0.8);
+    controls.append(&previous);
     controls.append(&play_button);
+    controls.append(&next);
     controls.append(&progress);
     controls.append(&time);
     controls.append(&gtk::Label::new(Some("Volume")));
@@ -292,6 +313,11 @@ fn build_ui(app: &adw::Application) {
         video,
         header_title,
         play_button: play_button.clone(),
+        previous: previous.clone(),
+        next: next.clone(),
+        queue: RefCell::new(Vec::new()),
+        queue_index: Cell::new(0),
+        eos_handled: Cell::new(false),
         progress: progress.clone(),
         time,
         volume,
@@ -306,6 +332,7 @@ fn build_ui(app: &adw::Application) {
 
     wire_open(&ui, &open_files);
     wire_transport(&ui, &play_button, &stop, &progress);
+    wire_queue(&ui);
     wire_tracks(&ui);
     wire_library(&ui, &library_button);
     wire_devices(&ui);
@@ -506,7 +533,63 @@ fn track_row(ui: &Rc<Ui>, path: &std::path::Path) -> gtk::ListBoxRow {
     row
 }
 
+fn open_playlist_entry(ui: &Rc<Ui>, playlist_id: i64, index: usize) {
+    let Ok(playlist) = ui
+        .client
+        .call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id: playlist_id })
+    else {
+        ui.status.set_text("Cannot open playlist");
+        return;
+    };
+    let Some(item) = playlist.items.get(index) else {
+        return;
+    };
+    let path = PathBuf::from(&item.path);
+    *ui.queue.borrow_mut() = playlist.items;
+    ui.queue_index.set(index);
+    ui.eos_handled.set(false);
+    open_path(ui, &path);
+}
+
+fn play_step(ui: &Rc<Ui>, delta: isize, manual: bool) {
+    let queue = ui.queue.borrow();
+    if queue.is_empty() {
+        if manual {
+            ui.status.set_text("Playlist is empty");
+        }
+        return;
+    }
+    let current = ui.queue_index.get() as isize + delta;
+    if current < 0 || current as usize >= queue.len() {
+        if manual {
+            ui.status.set_text("End of playlist");
+        }
+        return;
+    }
+    let path = PathBuf::from(&queue[current as usize].path);
+    let index = current as usize;
+    drop(queue);
+    ui.queue_index.set(index);
+    ui.eos_handled.set(false);
+    open_path(ui, &path);
+}
+
+fn wire_queue(ui: &Rc<Ui>) {
+    let u = ui.clone();
+    ui.previous
+        .connect_clicked(move |_| play_step(&u, -1, true));
+    let u = ui.clone();
+    ui.next.connect_clicked(move |_| play_step(&u, 1, true));
+}
+
 fn open_file(ui: &Rc<Ui>, path: &std::path::Path) {
+    ui.queue.borrow_mut().clear();
+    ui.queue_index.set(0);
+    ui.eos_handled.set(false);
+    open_path(ui, path);
+}
+
+fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
     let Ok(uri) = gst::glib::filename_to_uri(path, None) else {
         ui.status.set_text("Invalid file path");
         return;
@@ -575,6 +658,14 @@ fn poll(ui: &Rc<Ui>) {
         format_time(state.position_ms),
         format_time(state.duration_ms)
     ));
+    if state.eos {
+        if !ui.eos_handled.get() {
+            ui.eos_handled.set(true);
+            play_step(ui, 1, false);
+        }
+    } else {
+        ui.eos_handled.set(false);
+    }
     *ui.inhibit.borrow_mut() = true;
     let audio_count = ui.audio.model().map(|model| model.n_items()).unwrap_or(0);
     if ui.audio.selected() as usize != state.current_audio.max(0) as usize
@@ -826,6 +917,8 @@ fn refresh_library_content(
                             entry.is_dir,
                             entry.is_media,
                             None,
+                            None,
+                            0,
                         );
                         content.append(&row);
                     }
@@ -846,7 +939,7 @@ fn refresh_library_content(
                         .map(|item| item.path.clone())
                         .collect();
                     let mut ids = HashMap::new();
-                    for item in playlist.items {
+                    for (index, item) in playlist.items.into_iter().enumerate() {
                         ids.insert(item.path.clone(), item.entry_id);
                         let row = library_item_row(
                             ui,
@@ -860,6 +953,8 @@ fn refresh_library_content(
                             false,
                             true,
                             Some(item.entry_id),
+                            Some(id),
+                            index,
                         );
                         content.append(&row);
                     }
@@ -884,6 +979,8 @@ fn library_item_row(
     is_dir: bool,
     is_media: bool,
     playlist_entry: Option<i64>,
+    playlist_id: Option<i64>,
+    playlist_index: usize,
 ) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     row.set_activatable(false);
@@ -967,6 +1064,8 @@ fn library_item_row(
                 &status_left,
                 &playlists_left,
             );
+        } else if let Some(id) = playlist_id {
+            open_playlist_entry(&ui_left, id, playlist_index);
         } else if is_media {
             open_file(&ui_left, std::path::Path::new(&path_left));
         }
