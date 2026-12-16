@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.1" date="2026-12-17">
+      <description><p>Fix a regression where launching a file into an already-running Pictor shut down the shared engine.</p></description>
+    </release>
     <release version="0.8.0" date="2026-12-17">
       <description><p>Add seek preview for the target time and chapter while scrubbing, auto-load matching sidecar subtitles, and subtitle font/outline/background controls. Fix subtitle delay to use playbin's active subtitle renderer.</p></description>
     </release>

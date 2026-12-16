@@ -110,7 +110,6 @@ fn main() -> glib::ExitCode {
         println!("pictor {}", env!("CARGO_PKG_VERSION"));
         return glib::ExitCode::SUCCESS;
     }
-    let shutdown_client = Client::connect_default().ok();
     let app = adw::Application::builder()
         .application_id("org.siriusos.Pictor")
         .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
@@ -118,8 +117,11 @@ fn main() -> glib::ExitCode {
     app.connect_activate(activate);
     app.connect_open(open_files);
     let code = app.run();
-    if let Some(client) = shutdown_client {
-        let _: Result<OkResult, _> = client.call("system.shutdown", &EmptyParams {});
+    let owns_ui = CURRENT_UI.with(|slot| slot.borrow().is_some());
+    if owns_ui {
+        if let Ok(client) = Client::connect_default() {
+            let _: Result<OkResult, _> = client.call("system.shutdown", &EmptyParams {});
+        }
     }
     code
 }
