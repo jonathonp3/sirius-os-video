@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.4.8" date="2026-12-16">
+      <description><p>Fix F10 panel hiding being immediately undone by automatic reveal events; add H, a Hide panels button and video double-click as reliable toggles.</p></description>
+    </release>
     <release version="0.4.7" date="2026-12-16">
       <description><p>Add F10 panel hiding for immersive fullscreen playback; mouse movement reveals the controls again.</p></description>
     </release>

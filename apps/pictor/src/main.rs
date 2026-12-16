@@ -19,6 +19,7 @@ struct Ui {
     client: Client,
     window: adw::ApplicationWindow,
     header_bar: adw::HeaderBar,
+    video: gtk::Picture,
     controls: gtk::Box,
     tracks: gtk::Box,
     playlist_panel: gtk::Box,
@@ -114,9 +115,13 @@ fn build_ui(app: &adw::Application) {
     let playlist_toggle = gtk::ToggleButton::with_label("Show playlist");
     playlist_toggle.set_active(false);
     playlist_toggle.set_tooltip_text(Some("Show or hide the playlist"));
+    let hide_panels = gtk::Button::with_label("Hide panels");
+    hide_panels.set_tooltip_text(Some(
+        "Hide all panels (F10 or H). Move the mouse to reveal them.",
+    ));
     let fullscreen = gtk::Button::with_label("Fullscreen");
     fullscreen.set_tooltip_text(Some(
-        "Toggle fullscreen (F11). Press F10 to hide or show panels.",
+        "Toggle fullscreen (F11). Press F10 or H to hide or show panels.",
     ));
     let about = gtk::Button::with_label("About");
     header_bar.pack_start(&open_files);
@@ -126,6 +131,7 @@ fn build_ui(app: &adw::Application) {
     header_bar.pack_end(&about);
     header_bar.pack_end(&fullscreen);
     header_bar.pack_end(&playlist_toggle);
+    header_bar.pack_end(&hide_panels);
 
     let video = gtk::Picture::new();
     video.set_content_fit(gtk::ContentFit::Contain);
@@ -241,6 +247,7 @@ fn build_ui(app: &adw::Application) {
         client,
         window: window.clone(),
         header_bar: header_bar.clone(),
+        video: video.clone(),
         controls,
         tracks,
         playlist_panel,
@@ -281,15 +288,20 @@ fn build_ui(app: &adw::Application) {
     window.connect_fullscreened_notify(move |_| {
         show_panels(&full_ui, true);
     });
-    let motion_ui = ui.clone();
-    let motion = gtk::EventControllerMotion::new();
-    motion.connect_motion(move |_, _, _| {
-        if motion_ui.panels_hidden.get() {
-            show_panels(&motion_ui, true);
+    wire_devices(&ui);
+    let hide_ui = ui.clone();
+    hide_panels.connect_clicked(move |_| {
+        show_panels(&hide_ui, false);
+    });
+    let video_ui = ui.clone();
+    let video_click = gtk::GestureClick::new();
+    video_click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    video_click.connect_released(move |_, n_press, _, _| {
+        if n_press == 2 {
+            show_panels(&video_ui, video_ui.panels_hidden.get());
         }
     });
-    window.add_controller(motion);
-    wire_devices(&ui);
+    ui.video.add_controller(video_click);
     let fullscreen_window = window.clone();
     fullscreen.connect_clicked(move |_| {
         if fullscreen_window.is_fullscreen() {
@@ -325,10 +337,7 @@ fn wire_shortcuts(ui: &Rc<Ui>) {
     let controller = gtk::EventControllerKey::new();
     controller.set_propagation_phase(gtk::PropagationPhase::Capture);
     controller.connect_key_pressed(move |_, key, _, _| {
-        if key != gtk::gdk::Key::F10 && u.panels_hidden.get() {
-            show_panels(&u, true);
-        }
-        if key == gtk::gdk::Key::F10 {
+        if key == gtk::gdk::Key::F10 || key == gtk::gdk::Key::h {
             show_panels(&u, u.panels_hidden.get());
             return glib::Propagation::Stop;
         }

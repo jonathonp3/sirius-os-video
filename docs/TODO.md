@@ -32,7 +32,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [x] Clicking a playlist row loads the queue and switches playback (verify visually).
 - [ ] Add a visible current queue/playlist indicator in the main window.
 - [x] Add a header toggle to show/hide the main playlist.
-- [x] F10 hides all panels in fullscreen; mouse movement reveals controls.
+- [x] F10/H, Hide panels button, or video double-click toggles all panels; hidden panels stay hidden until toggled.
 
 ## Settings and desktop integration
 
