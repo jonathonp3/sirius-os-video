@@ -20,7 +20,7 @@ thread_local! {
 }
 
 mod player;
-use player::LocalPlayer;
+use player::{Chapter, LocalPlayer};
 mod mpris;
 use mpris::{Command as MprisCommand, MprisSnapshot};
 mod settings;
@@ -32,6 +32,23 @@ struct MediaTags {
     album: Option<String>,
 }
 
+const SPEED_RATES: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+const SPEED_LABELS: [&str; 6] = ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"];
+
+fn speed_index(rate: f64) -> u32 {
+    SPEED_RATES
+        .iter()
+        .enumerate()
+        .min_by(|(_, left), (_, right)| {
+            (rate - **left)
+                .abs()
+                .partial_cmp(&(rate - **right).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(index, _)| index as u32)
+        .unwrap_or(2)
+}
+
 struct Ui {
     client: Client,
     window: adw::ApplicationWindow,
@@ -39,11 +56,13 @@ struct Ui {
     video: gtk::Picture,
     controls: gtk::Box,
     tracks: gtk::Box,
+    extras: gtk::Box,
     playlist_panel: gtk::Box,
     playlist_toggle: gtk::ToggleButton,
     panels_hidden: Cell<bool>,
     player: RefCell<LocalPlayer>,
     header_title: gtk::Label,
+    queue_indicator: gtk::Label,
     play_button: gtk::Button,
     header_play: gtk::Button,
     previous: gtk::Button,
@@ -58,6 +77,12 @@ struct Ui {
     volume: gtk::Scale,
     audio: gtk::DropDown,
     subtitle: gtk::DropDown,
+    speed: gtk::DropDown,
+    subtitle_delay: gtk::SpinButton,
+    chapter: gtk::DropDown,
+    chapter_prev: gtk::Button,
+    chapter_next: gtk::Button,
+    chapters: RefCell<Vec<Chapter>>,
     device: gtk::DropDown,
     info: gtk::Label,
     playlist: gtk::ListBox,
@@ -132,6 +157,8 @@ fn build_ui(app: &adw::Application) {
 
     let resume_enabled = setting_bool(&client, "resume_enabled", true);
     let remember_window = setting_bool(&client, "remember_window", true);
+    let playback_rate = setting_f64(&client, "playback_rate", 1.0);
+    let subtitle_delay_ms = setting_f64(&client, "subtitle_delay_ms", 0.0).round() as i64;
     let remember_window_flag = Rc::new(Cell::new(remember_window));
     let saved_window = if remember_window {
         load_window_size()
@@ -175,7 +202,12 @@ fn build_ui(app: &adw::Application) {
     let header_play = gtk::Button::with_label("Play");
     let header_title = gtk::Label::new(Some("Nothing playing"));
     header_title.add_css_class("title");
-    header_bar.set_title_widget(Some(&header_title));
+    let queue_indicator = gtk::Label::new(None);
+    queue_indicator.add_css_class("dim-label");
+    let header_title_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    header_title_box.append(&header_title);
+    header_title_box.append(&queue_indicator);
+    header_bar.set_title_widget(Some(&header_title_box));
     let open_files = gtk::Button::with_label("Open files");
     let library_button = gtk::Button::with_label("Library");
     let stop = gtk::Button::with_label("Stop");
@@ -219,7 +251,7 @@ fn build_ui(app: &adw::Application) {
             return;
         }
     };
-    let local_player = match LocalPlayer::new(&sink) {
+    let mut local_player = match LocalPlayer::new(&sink) {
         Ok(player) => player,
         Err(error) => {
             show_error(&format!("Could not create the video player: {error}"));
@@ -227,6 +259,8 @@ fn build_ui(app: &adw::Application) {
         }
     };
     local_player.set_volume(setting_f64(&client, "volume", 0.8));
+    let _ = local_player.set_rate(playback_rate);
+    local_player.set_subtitle_delay(subtitle_delay_ms);
     let object = sink.property::<glib::Object>("paintable");
     if let Ok(paintable) = object.downcast::<gtk::gdk::Paintable>() {
         video.set_paintable(Some(&paintable));
@@ -268,6 +302,33 @@ fn build_ui(app: &adw::Application) {
     info.add_css_class("dim-label");
     tracks.append(&info);
 
+    let extras = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let speed = gtk::DropDown::from_strings(&SPEED_LABELS);
+    speed.set_tooltip_text(Some("Playback speed"));
+    speed.set_selected(speed_index(playback_rate));
+    let subtitle_delay = gtk::SpinButton::with_range(-5_000.0, 5_000.0, 50.0);
+    subtitle_delay.set_digits(0);
+    subtitle_delay.set_numeric(true);
+    subtitle_delay.set_value(subtitle_delay_ms as f64);
+    subtitle_delay.set_tooltip_text(Some("Subtitle delay in milliseconds"));
+    let load_subtitle = gtk::Button::with_label("Load subtitle");
+    load_subtitle.set_tooltip_text(Some("Load an external subtitle file"));
+    let chapter = gtk::DropDown::from_strings(&["No chapters"]);
+    chapter.set_sensitive(false);
+    let chapter_prev = gtk::Button::from_icon_name("media-skip-backward-symbolic");
+    chapter_prev.set_tooltip_text(Some("Previous chapter"));
+    let chapter_next = gtk::Button::from_icon_name("media-skip-forward-symbolic");
+    chapter_next.set_tooltip_text(Some("Next chapter"));
+    extras.append(&gtk::Label::new(Some("Speed")));
+    extras.append(&speed);
+    extras.append(&gtk::Label::new(Some("Subtitle delay (ms)")));
+    extras.append(&subtitle_delay);
+    extras.append(&load_subtitle);
+    extras.append(&gtk::Label::new(Some("Chapter")));
+    extras.append(&chapter_prev);
+    extras.append(&chapter);
+    extras.append(&chapter_next);
+
     let playlist = gtk::ListBox::new();
     playlist.set_selection_mode(gtk::SelectionMode::None);
     playlist.add_css_class("playlist");
@@ -291,6 +352,7 @@ fn build_ui(app: &adw::Application) {
     content.append(&video);
     content.append(&controls);
     content.append(&tracks);
+    content.append(&extras);
     let playlist_panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
     playlist_panel.set_vexpand(true);
     playlist_panel.set_visible(false);
@@ -320,11 +382,13 @@ fn build_ui(app: &adw::Application) {
         video: video.clone(),
         controls,
         tracks,
+        extras,
         playlist_panel,
         playlist_toggle: playlist_toggle.clone(),
         panels_hidden: Cell::new(false),
         player: RefCell::new(local_player),
         header_title,
+        queue_indicator,
         play_button: play_button.clone(),
         header_play: header_play.clone(),
         previous: previous.clone(),
@@ -339,6 +403,12 @@ fn build_ui(app: &adw::Application) {
         volume,
         audio,
         subtitle,
+        speed,
+        subtitle_delay,
+        chapter,
+        chapter_prev: chapter_prev.clone(),
+        chapter_next: chapter_next.clone(),
+        chapters: RefCell::new(Vec::new()),
         device: device.clone(),
         info,
         playlist,
@@ -360,6 +430,7 @@ fn build_ui(app: &adw::Application) {
     wire_shortcuts(&ui);
     wire_queue(&ui);
     wire_tracks(&ui);
+    wire_playback_extras(&ui, &load_subtitle);
     wire_library(&ui, &library_button);
     let full_ui = ui.clone();
     window.connect_fullscreened_notify(move |_| {
@@ -440,6 +511,7 @@ fn show_panels(ui: &Rc<Ui>, visible: bool) {
     ui.header_bar.set_visible(visible);
     ui.controls.set_visible(visible);
     ui.tracks.set_visible(visible);
+    ui.extras.set_visible(visible);
     ui.status.set_visible(visible);
     ui.playlist_panel
         .set_visible(visible && ui.playlist_toggle.is_active());
@@ -699,6 +771,89 @@ fn wire_tracks(ui: &Rc<Ui>) {
     });
 }
 
+fn wire_playback_extras(ui: &Rc<Ui>, load_subtitle: &gtk::Button) {
+    let u = ui.clone();
+    ui.speed.connect_selected_notify(move |drop| {
+        let rate = SPEED_RATES
+            .get(drop.selected() as usize)
+            .copied()
+            .unwrap_or(1.0);
+        let _ = u.player.borrow_mut().set_rate(rate);
+        set_setting(&u.client, "playback_rate", rate.to_string());
+    });
+    let u = ui.clone();
+    ui.subtitle_delay.connect_value_changed(move |spin| {
+        let delay = spin.value().round() as i64;
+        u.player.borrow_mut().set_subtitle_delay(delay);
+        set_setting(&u.client, "subtitle_delay_ms", delay.to_string());
+    });
+    let u = ui.clone();
+    ui.chapter.connect_selected_notify(move |drop| {
+        if *u.inhibit.borrow() {
+            return;
+        }
+        let start = u
+            .chapters
+            .borrow()
+            .get(drop.selected() as usize)
+            .map(|chapter| chapter.start_ms);
+        if let Some(start) = start {
+            seek_to(&u, start);
+        }
+    });
+    let u = ui.clone();
+    ui.chapter_prev
+        .connect_clicked(move |_| jump_chapter(&u, -1));
+    let u = ui.clone();
+    ui.chapter_next
+        .connect_clicked(move |_| jump_chapter(&u, 1));
+    let u = ui.clone();
+    load_subtitle.connect_clicked(move |_| {
+        if u.player.borrow().state().uri.is_none() {
+            u.status.set_text("Open media before loading subtitles");
+            return;
+        }
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Load subtitle file");
+        let parent = u.window.clone();
+        let ui = u.clone();
+        dialog.open(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+            let Ok(file) = result else { return };
+            let Some(path) = file.path() else { return };
+            let Ok(uri) = gst::glib::filename_to_uri(&path, None) else {
+                ui.status.set_text("Invalid subtitle path");
+                return;
+            };
+            ui.player.borrow().set_subtitle_file(&uri);
+            ui.status
+                .set_text(&format!("Loaded subtitle {}", path.display()));
+        });
+    });
+}
+
+fn jump_chapter(ui: &Rc<Ui>, delta: isize) {
+    let position = ui.player.borrow().state().position_ms;
+    let chapters = ui.player.borrow().chapters();
+    if chapters.is_empty() {
+        return;
+    }
+    let target = if delta > 0 {
+        chapters
+            .iter()
+            .find(|chapter| chapter.start_ms > position + 250)
+            .map(|chapter| chapter.start_ms)
+    } else {
+        chapters
+            .iter()
+            .rev()
+            .find(|chapter| chapter.start_ms + 250 < position)
+            .map(|chapter| chapter.start_ms)
+    };
+    if let Some(target) = target {
+        seek_to(ui, target);
+    }
+}
+
 fn track_row(ui: &Rc<Ui>, path: &std::path::Path) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     let label = gtk::Label::new(Some(
@@ -876,6 +1031,7 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
         ui.status.set_text(&format!("Play failed: {error}"));
         return;
     }
+    remember_recent(ui, path);
     let title = info
         .as_ref()
         .and_then(|value| value.title.clone())
@@ -892,6 +1048,20 @@ fn poll(ui: &Rc<Ui>) {
     handle_mpris_commands(ui);
     let state = ui.player.borrow().state();
     maybe_save_resume(ui, &state);
+    let queue_text = {
+        let queue = ui.queue.borrow();
+        if queue.is_empty() {
+            String::new()
+        } else {
+            let index = ui.queue_index.get().min(queue.len() - 1);
+            let title = queue
+                .get(index)
+                .map(|item| item.title.clone())
+                .unwrap_or_else(|| "Untitled".into());
+            format!("Queue {}/{} · {}", index + 1, queue.len(), title)
+        }
+    };
+    ui.queue_indicator.set_text(&queue_text);
     ui.play_button.set_label(if state.state == "playing" {
         "Pause"
     } else {
@@ -959,6 +1129,41 @@ fn poll(ui: &Rc<Ui>) {
         ui.subtitle.set_selected(subtitle_target);
         *ui.subtitle_labels.borrow_mut() = subtitle_labels;
     }
+    let chapters = ui.player.borrow().chapters();
+    let chapters_changed = {
+        let old = ui.chapters.borrow();
+        old.len() != chapters.len()
+            || old
+                .iter()
+                .zip(&chapters)
+                .any(|(left, right)| left.start_ms != right.start_ms || left.title != right.title)
+    };
+    let current_chapter = chapters
+        .iter()
+        .rposition(|chapter| chapter.start_ms <= state.position_ms)
+        .unwrap_or(0);
+    if chapters_changed {
+        *ui.chapters.borrow_mut() = chapters.clone();
+        let labels: Vec<String> = if chapters.is_empty() {
+            vec!["No chapters".into()]
+        } else {
+            chapters
+                .iter()
+                .map(|chapter| chapter.title.clone())
+                .collect()
+        };
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let model = gtk::StringList::new(&refs);
+        ui.chapter.set_model(Some(&model));
+        ui.chapter.set_sensitive(!chapters.is_empty());
+    }
+    if !chapters.is_empty() && ui.chapter.selected() != current_chapter as u32 {
+        ui.chapter.set_selected(current_chapter as u32);
+    }
+    ui.chapter_prev
+        .set_sensitive(current_chapter > 0 && !chapters.is_empty());
+    ui.chapter_next
+        .set_sensitive(current_chapter + 1 < chapters.len() && !chapters.is_empty());
     *ui.inhibit.borrow_mut() = false;
     if state.state != "playing" && state.state != "paused" && state.uri.is_none() {
         ui.status.set_text("Open a media file to begin");
@@ -1007,6 +1212,11 @@ fn handle_mpris_commands(ui: &Rc<Ui>) {
                 ui.player.borrow().set_volume(volume);
                 ui.volume.set_value(volume.clamp(0.0, 1.0));
             }
+            MprisCommand::SetRate(rate) => {
+                let _ = ui.player.borrow_mut().set_rate(rate);
+                ui.speed.set_selected(speed_index(rate));
+                set_setting(&ui.client, "playback_rate", rate.to_string());
+            }
         }
     }
 }
@@ -1040,6 +1250,7 @@ fn update_mpris_snapshot(ui: &Rc<Ui>, state: &PlayerState) {
         position_ms: state.position_ms,
         duration_ms: state.duration_ms,
         volume: state.volume,
+        rate: ui.player.borrow().rate(),
         can_next,
         can_previous: ui.queue_index.get() > 0,
     };
@@ -1135,6 +1346,23 @@ fn remember_directory(ui: &Rc<Ui>, path: &Path) {
     );
 }
 
+fn recent_paths(ui: &Rc<Ui>) -> Vec<String> {
+    setting_string(&ui.client, "recent_paths")
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default()
+}
+
+fn remember_recent(ui: &Rc<Ui>, path: &Path) {
+    let path = path.to_string_lossy().to_string();
+    let mut recent = recent_paths(ui);
+    recent.retain(|entry| entry != &path);
+    recent.insert(0, path);
+    recent.truncate(20);
+    if let Ok(value) = serde_json::to_string(&recent) {
+        set_setting(&ui.client, "recent_paths", value);
+    }
+}
+
 fn window_config_path() -> PathBuf {
     if let Ok(config) = std::env::var("XDG_CONFIG_HOME") {
         return PathBuf::from(config).join("sirius-os-video/window.json");
@@ -1187,10 +1415,12 @@ fn show_error(message: &str) {
 enum LibraryMode {
     Directory(PathBuf),
     Playlist(i64, String),
+    Recent,
 }
 
 struct LibraryState {
     mode: LibraryMode,
+    filter: String,
     selected: HashSet<String>,
     anchor: Option<String>,
     order: Vec<String>,
@@ -1292,6 +1522,12 @@ fn refresh_library_content(
 ) {
     clear_list(content);
     let mode = state.borrow().mode.clone();
+    let filter = state.borrow().filter.trim().to_lowercase();
+    let matches = |text: &str, path: &str| {
+        filter.is_empty()
+            || text.to_lowercase().contains(&filter)
+            || path.to_lowercase().contains(&filter)
+    };
     match mode {
         LibraryMode::Directory(path) => {
             let result = ui.client.call::<DirectoryListResult>(
@@ -1304,12 +1540,15 @@ fn refresh_library_content(
                 Ok(result) => {
                     label.set_text(&result.path);
                     remember_directory(ui, Path::new(&result.path));
-                    state.borrow_mut().order = result
+                    let entries: Vec<_> = result
                         .entries
-                        .iter()
-                        .map(|entry| entry.path.clone())
+                        .into_iter()
+                        .filter(|entry| matches(&entry.name, &entry.path))
                         .collect();
-                    for entry in result.entries {
+                    state.borrow_mut().order =
+                        entries.iter().map(|entry| entry.path.clone()).collect();
+                    let total = entries.len();
+                    for entry in entries {
                         let row = library_item_row(
                             ui,
                             state,
@@ -1324,6 +1563,7 @@ fn refresh_library_content(
                             None,
                             None,
                             0,
+                            total,
                         );
                         content.append(&row);
                     }
@@ -1338,14 +1578,19 @@ fn refresh_library_content(
                 .call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id })
             {
                 Ok(playlist) => {
-                    state.borrow_mut().order = playlist
-                        .items
-                        .iter()
-                        .map(|item| item.path.clone())
-                        .collect();
                     let mut ids = HashMap::new();
-                    for (index, item) in playlist.items.into_iter().enumerate() {
+                    for item in &playlist.items {
                         ids.insert(item.path.clone(), item.entry_id);
+                    }
+                    let items: Vec<_> = playlist
+                        .items
+                        .into_iter()
+                        .filter(|item| matches(&item.title, &item.path))
+                        .collect();
+                    state.borrow_mut().order = items.iter().map(|item| item.path.clone()).collect();
+                    state.borrow_mut().entry_ids = ids;
+                    let total = items.len();
+                    for (index, item) in items.into_iter().enumerate() {
                         let row = library_item_row(
                             ui,
                             state,
@@ -1360,12 +1605,46 @@ fn refresh_library_content(
                             Some(item.entry_id),
                             Some(id),
                             index,
+                            total,
                         );
                         content.append(&row);
                     }
-                    state.borrow_mut().entry_ids = ids;
                 }
                 Err(error) => status.set_text(&format!("Cannot open playlist: {error}")),
+            }
+        }
+        LibraryMode::Recent => {
+            label.set_text("Recently played");
+            let paths: Vec<String> = recent_paths(ui)
+                .into_iter()
+                .filter(|path| matches("", path))
+                .filter(|path| Path::new(path).is_file())
+                .collect();
+            state.borrow_mut().order = paths.clone();
+            let total = paths.len();
+            for path in paths {
+                let title = Path::new(&path)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                let row = library_item_row(
+                    ui,
+                    state,
+                    content,
+                    label,
+                    status,
+                    playlists_list,
+                    path,
+                    title,
+                    false,
+                    true,
+                    None,
+                    None,
+                    0,
+                    total,
+                );
+                content.append(&row);
             }
         }
     }
@@ -1386,6 +1665,7 @@ fn library_item_row(
     playlist_entry: Option<i64>,
     playlist_id: Option<i64>,
     playlist_index: usize,
+    playlist_total: usize,
 ) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     row.set_activatable(false);
@@ -1404,6 +1684,42 @@ fn library_item_row(
     label_widget.set_hexpand(true);
     line.append(&icon);
     line.append(&label_widget);
+    if let (Some(entry_id), Some(id)) = (playlist_entry, playlist_id) {
+        let up = gtk::Button::with_label("↑");
+        up.set_tooltip_text(Some("Move up"));
+        up.set_sensitive(playlist_index > 0);
+        let down = gtk::Button::with_label("↓");
+        down.set_tooltip_text(Some("Move down"));
+        down.set_sensitive(playlist_index + 1 < playlist_total);
+        {
+            let ui = ui.clone();
+            let state = state.clone();
+            let content = content.clone();
+            let label = label.clone();
+            let status = status.clone();
+            let playlists = playlists_list.clone();
+            up.connect_clicked(move |_| {
+                move_playlist_entry(
+                    &ui, &state, &content, &label, &status, &playlists, id, entry_id, -1,
+                );
+            });
+        }
+        {
+            let ui = ui.clone();
+            let state = state.clone();
+            let content = content.clone();
+            let label = label.clone();
+            let status = status.clone();
+            let playlists = playlists_list.clone();
+            down.connect_clicked(move |_| {
+                move_playlist_entry(
+                    &ui, &state, &content, &label, &status, &playlists, id, entry_id, 1,
+                );
+            });
+        }
+        line.append(&up);
+        line.append(&down);
+    }
     row.set_child(Some(&line));
 
     let left = gtk::GestureClick::new();
@@ -1549,10 +1865,24 @@ fn library_item_row(
             });
             menu.append(&button);
         }
-        if let (Some(entry_id), LibraryMode::Playlist(id, _)) =
-            (playlist_entry, state_right.borrow().mode.clone())
-        {
-            let remove = gtk::Button::with_label("Remove from playlist");
+        if let LibraryMode::Playlist(id, _) = state_right.borrow().mode.clone() {
+            let mut entry_ids: Vec<i64> = paths
+                .iter()
+                .filter_map(|path| state_right.borrow().entry_ids.get(path).copied())
+                .collect();
+            if entry_ids.is_empty() {
+                if let Some(entry_id) = playlist_entry {
+                    entry_ids.push(entry_id);
+                }
+            }
+            if entry_ids.is_empty() {
+                return;
+            }
+            let remove = gtk::Button::with_label(if entry_ids.len() > 1 {
+                "Remove selected from playlist"
+            } else {
+                "Remove from playlist"
+            });
             let client = ui_right.client.clone();
             let state = state_right.clone();
             let content = content_right.clone();
@@ -1565,10 +1895,10 @@ fn library_item_row(
                     "playlist.remove",
                     &PlaylistRemoveParams {
                         id,
-                        entry_ids: vec![entry_id],
+                        entry_ids: entry_ids.clone(),
                     },
                 );
-                status.set_text("Removed from playlist");
+                status.set_text(&format!("Removed {} item(s)", entry_ids.len()));
                 refresh_library_playlists(&ui, &playlists, &state, &content, &label, &status);
                 refresh_library_content(&ui, &state, &content, &label, &status, &playlists);
             });
@@ -1580,6 +1910,123 @@ fn library_item_row(
     });
     row.add_controller(right);
     row
+}
+
+#[allow(clippy::too_many_arguments)]
+fn move_playlist_entry(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<LibraryState>>,
+    content: &gtk::ListBox,
+    label: &gtk::Label,
+    status: &gtk::Label,
+    playlists: &gtk::ListBox,
+    playlist_id: i64,
+    entry_id: i64,
+    delta: isize,
+) {
+    let Ok(playlist) = ui
+        .client
+        .call::<PlaylistGetResult>("playlist.get", &PlaylistGetParams { id: playlist_id })
+    else {
+        status.set_text("Cannot load playlist");
+        return;
+    };
+    let Some(index) = playlist
+        .items
+        .iter()
+        .position(|item| item.entry_id == entry_id)
+    else {
+        return;
+    };
+    let target = index as isize + delta;
+    if target < 0 || target as usize >= playlist.items.len() {
+        return;
+    }
+    let mut entry_ids: Vec<i64> = playlist.items.iter().map(|item| item.entry_id).collect();
+    entry_ids.swap(index, target as usize);
+    match ui.client.call::<PlaylistGetResult>(
+        "playlist.reorder",
+        &PlaylistReorderParams {
+            id: playlist_id,
+            entry_ids,
+        },
+    ) {
+        Ok(_) => {
+            status.set_text("Playlist reordered");
+            refresh_library_playlists(ui, playlists, state, content, label, status);
+            refresh_library_content(ui, state, content, label, status, playlists);
+        }
+        Err(error) => status.set_text(&format!("Reorder failed: {error}")),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn confirm_delete_playlist(
+    ui: &Rc<Ui>,
+    state: &Rc<RefCell<LibraryState>>,
+    playlists: &gtk::ListBox,
+    content: &gtk::ListBox,
+    label: &gtk::Label,
+    status: &gtk::Label,
+    parent: &gtk::Window,
+    playlist_id: i64,
+    playlist_name: &str,
+) {
+    let dialog = gtk::Window::builder()
+        .title("Delete playlist")
+        .transient_for(parent)
+        .modal(true)
+        .default_width(380)
+        .build();
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    box_.set_margin_top(16);
+    box_.set_margin_bottom(16);
+    box_.set_margin_start(16);
+    box_.set_margin_end(16);
+    let message = gtk::Label::new(Some(&format!(
+        "Delete playlist “{playlist_name}”? The media files are not deleted."
+    )));
+    message.set_wrap(true);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    let delete = gtk::Button::with_label("Delete");
+    delete.add_css_class("destructive-action");
+    buttons.append(&cancel);
+    buttons.append(&delete);
+    box_.append(&message);
+    box_.append(&buttons);
+    dialog.set_child(Some(&box_));
+    let close_dialog = dialog.clone();
+    cancel.connect_clicked(move |_| close_dialog.close());
+    let ui = ui.clone();
+    let state = state.clone();
+    let playlists = playlists.clone();
+    let content = content.clone();
+    let label = label.clone();
+    let status = status.clone();
+    let close_dialog = dialog.clone();
+    let playlist_name = playlist_name.to_string();
+    delete.connect_clicked(move |_| {
+        match ui
+            .client
+            .call::<OkResult>("playlist.delete", &PlaylistDeleteParams { id: playlist_id })
+        {
+            Ok(_) => {
+                {
+                    let mut state = state.borrow_mut();
+                    state.mode = LibraryMode::Recent;
+                    state.selected.clear();
+                }
+                status.set_text(&format!("Deleted playlist “{playlist_name}”"));
+                refresh_library_playlists(&ui, &playlists, &state, &content, &label, &status);
+                refresh_library_content(&ui, &state, &content, &label, &status, &playlists);
+                close_dialog.close();
+            }
+            Err(error) => status.set_text(&format!("Delete failed: {error}")),
+        }
+    });
+    dialog.present();
 }
 
 fn clear_list(list: &gtk::ListBox) {
@@ -1610,6 +2057,8 @@ fn open_library_window(ui: &Rc<Ui>) {
     sidebar.append(&roots_list);
     let add_root = gtk::Button::with_label("Add folder");
     sidebar.append(&add_root);
+    let recent = gtk::Button::with_label("Recently played");
+    sidebar.append(&recent);
     sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let playlist_heading = gtk::Label::new(Some("Playlists"));
     playlist_heading.set_xalign(0.0);
@@ -1627,10 +2076,15 @@ fn open_library_window(ui: &Rc<Ui>) {
     let rename_playlist = gtk::Button::with_label("Rename");
     let export_playlist = gtk::Button::with_label("Export");
     let import_playlist = gtk::Button::with_label("Import");
+    let delete_playlist = gtk::Button::with_label("Delete");
+    delete_playlist.add_css_class("destructive-action");
     playlist_actions.append(&rename_playlist);
     playlist_actions.append(&export_playlist);
     playlist_actions.append(&import_playlist);
     sidebar.append(&playlist_actions);
+    sidebar.append(&delete_playlist);
+    let remove_selected = gtk::Button::with_label("Remove selected from playlist");
+    sidebar.append(&remove_selected);
 
     let content = gtk::ListBox::new();
     content.set_selection_mode(gtk::SelectionMode::None);
@@ -1642,7 +2096,16 @@ fn open_library_window(ui: &Rc<Ui>) {
     scrolled.set_child(Some(&content));
     let label = gtk::Label::new(Some("Select a library folder or playlist"));
     label.set_xalign(0.0);
+    label.set_hexpand(true);
     label.add_css_class("heading");
+    let filter_entry = gtk::SearchEntry::new();
+    filter_entry.set_placeholder_text(Some("Filter this list"));
+    filter_entry.set_hexpand(true);
+    let refresh = gtk::Button::with_label("Refresh");
+    let right_top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    right_top.append(&label);
+    right_top.append(&filter_entry);
+    right_top.append(&refresh);
     let status = gtk::Label::new(Some("Ctrl/Shift-click or Shift+Arrow to select"));
     status.set_xalign(0.0);
     status.add_css_class("dim-label");
@@ -1651,7 +2114,7 @@ fn open_library_window(ui: &Rc<Ui>) {
     right.set_margin_bottom(10);
     right.set_margin_start(10);
     right.set_margin_end(10);
-    right.append(&label);
+    right.append(&right_top);
     right.append(&scrolled);
     right.append(&status);
 
@@ -1663,6 +2126,7 @@ fn open_library_window(ui: &Rc<Ui>) {
 
     let state = Rc::new(RefCell::new(LibraryState {
         mode: LibraryMode::Directory(PathBuf::new()),
+        filter: String::new(),
         selected: HashSet::new(),
         anchor: None,
         order: Vec::new(),
@@ -1693,6 +2157,171 @@ fn open_library_window(ui: &Rc<Ui>) {
         }
         refresh_library_content(ui, &state, &content, &label, &status, &playlists_list);
     }
+
+    let filter_ui = ui.clone();
+    let filter_state = state.clone();
+    let filter_content = content.clone();
+    let filter_label = label.clone();
+    let filter_status = status.clone();
+    let filter_playlists = playlists_list.clone();
+    filter_entry.connect_search_changed(move |entry| {
+        {
+            let mut state = filter_state.borrow_mut();
+            state.filter = entry.text().to_string();
+            state.selected.clear();
+            state.anchor = None;
+        }
+        refresh_library_content(
+            &filter_ui,
+            &filter_state,
+            &filter_content,
+            &filter_label,
+            &filter_status,
+            &filter_playlists,
+        );
+    });
+
+    let recent_ui = ui.clone();
+    let recent_state = state.clone();
+    let recent_content = content.clone();
+    let recent_label = label.clone();
+    let recent_status = status.clone();
+    let recent_playlists = playlists_list.clone();
+    recent.connect_clicked(move |_| {
+        {
+            let mut state = recent_state.borrow_mut();
+            state.mode = LibraryMode::Recent;
+            state.selected.clear();
+            state.anchor = None;
+        }
+        refresh_library_content(
+            &recent_ui,
+            &recent_state,
+            &recent_content,
+            &recent_label,
+            &recent_status,
+            &recent_playlists,
+        );
+    });
+
+    let refresh_ui = ui.clone();
+    let refresh_roots = roots_list.clone();
+    let refresh_state = state.clone();
+    let refresh_content = content.clone();
+    let refresh_label = label.clone();
+    let refresh_status = status.clone();
+    let refresh_playlists = playlists_list.clone();
+    refresh.connect_clicked(move |_| {
+        refresh_library_roots(
+            &refresh_ui,
+            &refresh_roots,
+            &refresh_state,
+            &refresh_content,
+            &refresh_label,
+            &refresh_status,
+            &refresh_playlists,
+        );
+        refresh_library_playlists(
+            &refresh_ui,
+            &refresh_playlists,
+            &refresh_state,
+            &refresh_content,
+            &refresh_label,
+            &refresh_status,
+        );
+        refresh_library_content(
+            &refresh_ui,
+            &refresh_state,
+            &refresh_content,
+            &refresh_label,
+            &refresh_status,
+            &refresh_playlists,
+        );
+    });
+
+    let remove_ui = ui.clone();
+    let remove_state = state.clone();
+    let remove_content = content.clone();
+    let remove_label = label.clone();
+    let remove_status = status.clone();
+    let remove_playlists = playlists_list.clone();
+    remove_selected.connect_clicked(move |_| {
+        let mode = remove_state.borrow().mode.clone();
+        let LibraryMode::Playlist(id, _) = mode else {
+            remove_status.set_text("Select a playlist first");
+            return;
+        };
+        let mut entry_ids: Vec<i64> = {
+            let state = remove_state.borrow();
+            state
+                .order
+                .iter()
+                .filter(|path| state.selected.contains(*path))
+                .filter_map(|path| state.entry_ids.get(path).copied())
+                .collect()
+        };
+        entry_ids.sort_unstable();
+        entry_ids.dedup();
+        if entry_ids.is_empty() {
+            remove_status.set_text("Select playlist entries first");
+            return;
+        }
+        match remove_ui.client.call::<PlaylistGetResult>(
+            "playlist.remove",
+            &PlaylistRemoveParams {
+                id,
+                entry_ids: entry_ids.clone(),
+            },
+        ) {
+            Ok(_) => remove_status.set_text(&format!("Removed {} item(s)", entry_ids.len())),
+            Err(error) => remove_status.set_text(&format!("Remove failed: {error}")),
+        }
+        refresh_library_playlists(
+            &remove_ui,
+            &remove_playlists,
+            &remove_state,
+            &remove_content,
+            &remove_label,
+            &remove_status,
+        );
+        refresh_library_content(
+            &remove_ui,
+            &remove_state,
+            &remove_content,
+            &remove_label,
+            &remove_status,
+            &remove_playlists,
+        );
+    });
+
+    let delete_ui = ui.clone();
+    let delete_state = state.clone();
+    let delete_playlists = playlists_list.clone();
+    let delete_content = content.clone();
+    let delete_label = label.clone();
+    let delete_status = status.clone();
+    let delete_window = window.clone();
+    delete_playlist.connect_clicked(move |_| {
+        let current = match delete_state.borrow().mode.clone() {
+            LibraryMode::Playlist(id, name) => Some((id, name)),
+            _ => None,
+        };
+        let Some((id, name)) = current else {
+            delete_status.set_text("Select a playlist first");
+            return;
+        };
+        confirm_delete_playlist(
+            &delete_ui,
+            &delete_state,
+            &delete_playlists,
+            &delete_content,
+            &delete_label,
+            &delete_status,
+            &delete_window,
+            id,
+            &name,
+        );
+    });
 
     let add_ui = ui.clone();
     let add_roots = roots_list.clone();

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use mpris_server::{Metadata, PlaybackStatus, Player, Time};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct MprisSnapshot {
     pub state: String,
     pub title: String,
@@ -14,8 +14,26 @@ pub struct MprisSnapshot {
     pub position_ms: i64,
     pub duration_ms: i64,
     pub volume: f64,
+    pub rate: f64,
     pub can_next: bool,
     pub can_previous: bool,
+}
+
+impl Default for MprisSnapshot {
+    fn default() -> Self {
+        Self {
+            state: String::new(),
+            title: String::new(),
+            artist: None,
+            album: None,
+            position_ms: 0,
+            duration_ms: 0,
+            volume: 0.8,
+            rate: 1.0,
+            can_next: false,
+            can_previous: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +47,7 @@ pub enum Command {
     SeekBy(i64),
     SeekTo(i64),
     SetVolume(f64),
+    SetRate(f64),
 }
 
 pub fn spawn(sender: Sender<Command>, snapshot: Arc<Mutex<MprisSnapshot>>) {
@@ -51,6 +70,8 @@ pub fn spawn(sender: Sender<Command>, snapshot: Arc<Mutex<MprisSnapshot>>) {
                 .can_go_next(true)
                 .can_go_previous(true)
                 .can_seek(true)
+                .minimum_rate(0.25)
+                .maximum_rate(4.0)
                 .build()
                 .await
             {
@@ -112,6 +133,12 @@ pub fn spawn(sender: Sender<Command>, snapshot: Arc<Mutex<MprisSnapshot>>) {
                     let _ = send.send(Command::SetVolume(volume));
                 }
             });
+            player.connect_set_rate({
+                let send = sender.clone();
+                move |_, rate| {
+                    let _ = send.send(Command::SetRate(rate));
+                }
+            });
 
             let update_player = &player;
             let update = async move {
@@ -154,6 +181,7 @@ pub fn spawn(sender: Sender<Command>, snapshot: Arc<Mutex<MprisSnapshot>>) {
                     }
                     update_player.set_position(Time::from_millis(snapshot.position_ms));
                     let _ = update_player.set_volume(snapshot.volume).await;
+                    let _ = update_player.set_rate(snapshot.rate).await;
                     let _ = update_player.set_can_go_next(snapshot.can_next).await;
                     let _ = update_player
                         .set_can_go_previous(snapshot.can_previous)

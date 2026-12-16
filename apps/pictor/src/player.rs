@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,12 +8,21 @@ use gstreamer::prelude::*;
 use gstreamer_pbutils::prelude::*;
 use sirius_video_protocol::{AudioDevice, MediaInfo, PlayerState, TrackInfo};
 
+#[derive(Debug, Clone)]
+pub struct Chapter {
+    pub title: String,
+    pub start_ms: i64,
+}
+
 pub struct LocalPlayer {
     playbin: gst::Element,
+    subtitle_sink: gst::Element,
     uri: Option<String>,
     eos: Arc<AtomicBool>,
     audio_tracks: Vec<TrackInfo>,
     subtitle_tracks: Vec<TrackInfo>,
+    rate: f64,
+    chapters: RefCell<Vec<Chapter>>,
 }
 
 impl LocalPlayer {
@@ -20,15 +30,22 @@ impl LocalPlayer {
         let playbin = gst::ElementFactory::make("playbin")
             .build()
             .context("creating local playbin")?;
+        let subtitle_sink = gst::ElementFactory::make("subtitleoverlay")
+            .build()
+            .context("creating subtitle overlay")?;
         playbin.set_property("video-sink", Some(video_sink));
+        playbin.set_property("text-sink", Some(&subtitle_sink));
         playbin.set_property("volume", 0.8_f64);
         playbin.set_state(gst::State::Ready)?;
         Ok(Self {
             playbin,
+            subtitle_sink,
             uri: None,
             eos: Arc::new(AtomicBool::new(false)),
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
+            rate: 1.0,
+            chapters: RefCell::new(Vec::new()),
         })
     }
 
@@ -36,11 +53,13 @@ impl LocalPlayer {
         self.eos.store(false, Ordering::SeqCst);
         self.audio_tracks.clear();
         self.subtitle_tracks.clear();
+        self.chapters.borrow_mut().clear();
         if let Some(bus) = self.playbin.bus() {
             while bus.pop().is_some() {}
         }
         self.playbin.set_state(gst::State::Ready)?;
         self.playbin.set_property("uri", uri);
+        self.playbin.set_property("suburi", None::<&str>);
         self.uri = Some(uri.to_string());
         self.playbin.set_state(gst::State::Paused)?;
         Ok(())
@@ -48,6 +67,14 @@ impl LocalPlayer {
 
     pub fn play(&self) -> Result<()> {
         self.playbin.set_state(gst::State::Playing)?;
+        if (self.rate - 1.0).abs() > 0.001 {
+            let position = self
+                .playbin
+                .query_position::<gst::ClockTime>()
+                .map(|time| time.mseconds() as i64)
+                .unwrap_or(0);
+            self.seek_with_rate(position.max(0), self.rate)?;
+        }
         Ok(())
     }
 
@@ -64,11 +91,54 @@ impl LocalPlayer {
     }
 
     pub fn seek(&self, position_ms: i64) -> Result<()> {
-        self.playbin.seek_simple(
-            gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
-            gst::ClockTime::from_mseconds(position_ms.max(0) as u64),
-        )?;
+        self.seek_with_rate(position_ms.max(0), self.rate)?;
         Ok(())
+    }
+
+    fn seek_with_rate(&self, position_ms: i64, rate: f64) -> Result<()> {
+        self.playbin
+            .seek(
+                rate,
+                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+                gst::SeekType::Set,
+                gst::ClockTime::from_mseconds(position_ms.max(0) as u64),
+                gst::SeekType::None,
+                gst::ClockTime::NONE,
+            )
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        Ok(())
+    }
+
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+
+    pub fn set_rate(&mut self, rate: f64) -> Result<()> {
+        self.rate = rate.clamp(0.25, 4.0);
+        if self.uri.is_some() {
+            let position = self
+                .playbin
+                .query_position::<gst::ClockTime>()
+                .map(|time| time.mseconds() as i64)
+                .unwrap_or(0);
+            self.seek_with_rate(position.max(0), self.rate)?;
+        }
+        Ok(())
+    }
+
+    pub fn set_subtitle_delay(&mut self, delay_ms: i64) {
+        let delay_ms = delay_ms.clamp(-60_000, 60_000);
+        let _ = self
+            .subtitle_sink
+            .set_property("subtitle-ts-offset", delay_ms * 1_000_000);
+    }
+
+    pub fn set_subtitle_file(&self, uri: &str) {
+        self.playbin.set_property("suburi", Some(uri));
+    }
+
+    pub fn chapters(&self) -> Vec<Chapter> {
+        self.chapters.borrow().clone()
     }
 
     pub fn set_volume(&self, volume: f64) {
@@ -140,6 +210,17 @@ impl LocalPlayer {
             while let Some(message) = bus.pop() {
                 match message.view() {
                     gst::MessageView::Eos(_) => self.eos.store(true, Ordering::SeqCst),
+                    gst::MessageView::Toc(toc) => {
+                        let (toc, _) = toc.toc();
+                        let entries = toc.entries();
+                        let mut chapters = collect_chapters(&entries, gst::TocEntryType::Chapter);
+                        if chapters.is_empty() {
+                            chapters = collect_chapters(&entries, gst::TocEntryType::Title);
+                        }
+                        chapters.sort_by_key(|chapter| chapter.start_ms);
+                        chapters.dedup_by_key(|chapter| chapter.start_ms);
+                        *self.chapters.borrow_mut() = chapters;
+                    }
                     gst::MessageView::Error(error) => {
                         eprintln!("PICTOR_GST_ERROR: {} ({:?})", error.error(), error.debug());
                     }
@@ -278,6 +359,28 @@ impl LocalPlayer {
         self.subtitle_tracks = result.subtitle_tracks.clone();
         Ok(result)
     }
+}
+
+fn collect_chapters(entries: &[gst::TocEntry], wanted: gst::TocEntryType) -> Vec<Chapter> {
+    let mut chapters = Vec::new();
+    for entry in entries {
+        if entry.entry_type() == wanted {
+            if let Some((start, _stop)) = entry.start_stop_times() {
+                let title = entry
+                    .tags()
+                    .and_then(|tags| tags.get::<gst::tags::Title>())
+                    .map(|value| value.get().to_string())
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| entry.uid().to_string());
+                chapters.push(Chapter {
+                    title,
+                    start_ms: (start / 1_000_000).max(0),
+                });
+            }
+        }
+        chapters.extend(collect_chapters(&entry.sub_entries(), wanted));
+    }
+    chapters
 }
 
 fn codec_name(caps: Option<gst::Caps>) -> Option<String> {

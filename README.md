@@ -47,13 +47,17 @@ Implemented:
 - MPRIS media keys and now-playing metadata
 - Command-line file handling and Open With support for file managers
 - In-app update check and restart prompt
+- Playlist reorder with Up/Down buttons, multi-remove and search/filter
+- Recently played list, folder refresh, delete confirmation and a visible queue indicator
+- Playback speed, subtitle delay and external subtitle loading
+- Chapter markers with previous/next navigation and a chapter picker
 
 Still to do:
 
-- Playlist reorder and multi-remove UI in the Library window
-- Playlist search/filter, recently played and a visible queue indicator
-- Subtitle delay, external subtitle loading and playback speed
-- Chapter/next/previous marker support
+- Hardware decode selection/fallback and codec-matrix verification
+- Audio-only playback verification and long-playback/seek-near-end coverage
+- Seek preview/grace and long seek sequences
+- GNOME default-player verification and clean-machine packaging checks
 - See [docs/TODO.md](docs/TODO.md) for the current backlog
 
 ## AppImage
@@ -61,16 +65,16 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.5.0.AppImage
-Pictor-0.5.0.AppImage.zsync
-Pictor-0.5.0.AppImage.sha256
+Pictor-0.6.0.AppImage
+Pictor-0.6.0.AppImage.zsync
+Pictor-0.6.0.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.5.0.AppImage
-./Pictor-0.5.0.AppImage
+chmod +x Pictor-0.6.0.AppImage
+./Pictor-0.6.0.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
@@ -120,6 +124,6 @@ $XDG_RUNTIME_DIR/sirius-video.sock
 
 ## Next
 
-1. Playlist editor polish, search/filter and recent/queue indicators
-2. Playback speed, subtitle delay, external subtitles and chapter markers
-3. Codec matrix and clean-machine packaging verification
+1. Hardware decode selection and codec-matrix verification
+2. Audio-only, long-playback and seek-edge testing
+3. Clean-machine GStreamer packaging verification

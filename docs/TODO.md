@@ -10,12 +10,12 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [x] Debounce drag seeks and reconnect the display stream after seeking.
 - [x] Seek the engine before reconnecting the display so drag-seek does not freeze the daemon.
 - [ ] Add seek preview/grace handling and verify long seek sequences.
-- [ ] Add playback speed controls.
-- [ ] Add subtitle delay controls.
-- [ ] Add external subtitle loading.
+- [x] Add playback speed controls.
+- [x] Add subtitle delay controls.
+- [x] Add external subtitle loading.
 - [x] Audio/subtitle labels include language, codec and channel count.
 - [x] Verify local playback clock sync over a long run.
-- [ ] Add chapters/next/previous marker support (TOC is currently dropped at the GDP boundary).
+- [x] Add chapters/next/previous marker support (TOC is currently dropped at the GDP boundary).
 - [x] Resume playback with a visible resume status.
 
 ## Library and playlists
@@ -23,14 +23,14 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [x] Persistent library roots and directory browsing.
 - [x] Persistent playlist create/import/export and right-click add/remove.
 - [x] Next/Previous playlist controls and end-of-stream auto-advance.
-- [ ] Playlist rename UI polish and delete confirmation.
-- [ ] Reorder playlist items with drag-and-drop or Up/Down buttons.
-- [ ] Remove multiple selected items at once.
-- [ ] Playlist search/filter.
-- [ ] Recently played list.
-- [ ] Refresh a library folder after files are added externally.
+- [x] Playlist rename UI polish and delete confirmation.
+- [x] Reorder playlist items with drag-and-drop or Up/Down buttons.
+- [x] Remove multiple selected items at once.
+- [x] Playlist search/filter.
+- [x] Recently played list.
+- [x] Refresh a library folder after files are added externally.
 - [x] Clicking a playlist row loads the queue and switches playback (verify visually).
-- [ ] Add a visible current queue/playlist indicator in the main window.
+- [x] Add a visible current queue/playlist indicator in the main window.
 - [x] Add a header toggle to show/hide the main playlist.
 - [x] F10/H, Hide panels button, or video double-click toggles all panels; hidden panels stay hidden until toggled.
 - [x] Activating Pictor while open presents the existing window.
