@@ -20,6 +20,8 @@ struct Player {
     playbin: gst::Element,
     uri: Option<String>,
     eos: Arc<AtomicBool>,
+    audio_tracks: Vec<TrackInfo>,
+    subtitle_tracks: Vec<TrackInfo>,
 }
 
 impl Player {
@@ -76,11 +78,15 @@ impl Player {
             playbin,
             uri: None,
             eos: Arc::new(AtomicBool::new(false)),
+            audio_tracks: Vec::new(),
+            subtitle_tracks: Vec::new(),
         })
     }
 
     fn open(&mut self, uri: &str) -> Result<()> {
         self.eos.store(false, Ordering::SeqCst);
+        self.audio_tracks.clear();
+        self.subtitle_tracks.clear();
         if let Some(bus) = self.playbin.bus() {
             while bus.pop().is_some() {}
         }
@@ -193,22 +199,30 @@ impl Player {
             position_ms: position,
             duration_ms: duration,
             volume: self.playbin.property::<f64>("volume"),
-            audio_tracks: (0..n_audio)
-                .map(|index| TrackInfo {
-                    index,
-                    label: format!("Audio {}", index + 1),
-                    language: None,
-                    codec: None,
-                })
-                .collect(),
-            subtitle_tracks: (0..n_text)
-                .map(|index| TrackInfo {
-                    index,
-                    label: format!("Subtitle {}", index + 1),
-                    language: None,
-                    codec: None,
-                })
-                .collect(),
+            audio_tracks: if self.audio_tracks.is_empty() {
+                (0..n_audio)
+                    .map(|index| TrackInfo {
+                        index,
+                        label: format!("Audio {}", index + 1),
+                        language: None,
+                        codec: None,
+                    })
+                    .collect()
+            } else {
+                self.audio_tracks.clone()
+            },
+            subtitle_tracks: if self.subtitle_tracks.is_empty() {
+                (0..n_text)
+                    .map(|index| TrackInfo {
+                        index,
+                        label: format!("Subtitle {}", index + 1),
+                        language: None,
+                        codec: None,
+                    })
+                    .collect()
+            } else {
+                self.subtitle_tracks.clone()
+            },
             current_audio,
             current_subtitle,
             eos: self.eos.load(Ordering::SeqCst),
@@ -222,7 +236,7 @@ impl Player {
         self.playbin.set_property("current-text", index as i32);
     }
 
-    fn info(&self, uri: &str) -> Result<MediaInfo> {
+    fn info(&mut self, uri: &str) -> Result<MediaInfo> {
         let discoverer = gstreamer_pbutils::Discoverer::new(gst::ClockTime::from_seconds(5))?;
         let info = discoverer.discover_uri(uri)?;
         let videos = info.video_streams();
@@ -237,7 +251,41 @@ impl Player {
             caps.structure(0)
                 .map(|structure| structure.name().to_string())
         });
-        Ok(MediaInfo {
+        let audio_tracks: Vec<TrackInfo> = info
+            .audio_streams()
+            .iter()
+            .enumerate()
+            .map(|(index, stream)| {
+                let codec = codec_name(stream.caps());
+                let language = stream.language().map(|value| value.to_string());
+                TrackInfo {
+                    index: index as i64,
+                    label: track_label(
+                        language.as_deref(),
+                        codec.as_deref(),
+                        Some(stream.channels()),
+                    ),
+                    language,
+                    codec,
+                }
+            })
+            .collect();
+        let subtitle_tracks: Vec<TrackInfo> = info
+            .subtitle_streams()
+            .iter()
+            .enumerate()
+            .map(|(index, stream)| {
+                let codec = codec_name(stream.caps());
+                let language = stream.language().map(|value| value.to_string());
+                TrackInfo {
+                    index: index as i64,
+                    label: track_label(language.as_deref(), codec.as_deref(), None),
+                    language,
+                    codec,
+                }
+            })
+            .collect();
+        let result = MediaInfo {
             duration_ms: info
                 .duration()
                 .map(|duration| duration.mseconds() as i64)
@@ -255,8 +303,81 @@ impl Player {
                 .iter()
                 .filter_map(|stream| stream.language().map(|language| language.to_string()))
                 .collect(),
-        })
+            audio_tracks,
+            subtitle_tracks,
+        };
+        self.audio_tracks = result.audio_tracks.clone();
+        self.subtitle_tracks = result.subtitle_tracks.clone();
+        Ok(result)
     }
+}
+
+fn codec_name(caps: Option<gst::Caps>) -> Option<String> {
+    let name = caps?.structure(0)?.name().to_string();
+    Some(match name.as_str() {
+        "audio/x-aac" => "AAC".into(),
+        "audio/mpeg" | "audio/x-mp3" => "MP3".into(),
+        "audio/x-ac3" => "AC-3".into(),
+        "audio/x-eac3" => "E-AC-3".into(),
+        "audio/x-dts" => "DTS".into(),
+        "audio/x-opus" => "Opus".into(),
+        "audio/x-vorbis" => "Vorbis".into(),
+        "audio/x-flac" => "FLAC".into(),
+        "audio/x-raw" => "PCM".into(),
+        "application/x-subrip" => "SubRip".into(),
+        "text/x-ssa" => "SSA".into(),
+        "text/x-ass" => "ASS".into(),
+        "text/vtt" => "WebVTT".into(),
+        "text/x-raw" => "Text".into(),
+        other => other.to_string(),
+    })
+}
+
+fn language_name(language: Option<&str>) -> String {
+    let Some(language) = language else {
+        return "Unknown language".into();
+    };
+    let code = language
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(language)
+        .to_ascii_lowercase();
+    match code.as_str() {
+        "en" | "eng" => "English",
+        "fr" | "fra" | "fre" => "French",
+        "de" | "deu" | "ger" => "German",
+        "es" | "spa" => "Spanish",
+        "it" | "ita" => "Italian",
+        "pt" | "por" => "Portuguese",
+        "nl" | "nld" | "dut" => "Dutch",
+        "sv" | "swe" => "Swedish",
+        "no" | "nor" => "Norwegian",
+        "da" | "dan" => "Danish",
+        "fi" | "fin" => "Finnish",
+        "pl" | "pol" => "Polish",
+        "ru" | "rus" => "Russian",
+        "uk" | "ukr" => "Ukrainian",
+        "ja" | "jpn" => "Japanese",
+        "zh" | "zho" | "chi" => "Chinese",
+        "ko" | "kor" => "Korean",
+        "ar" | "ara" => "Arabic",
+        "hi" | "hin" => "Hindi",
+        "tr" | "tur" => "Turkish",
+        "und" => "Undetermined",
+        _ => language,
+    }
+    .into()
+}
+
+fn track_label(language: Option<&str>, codec: Option<&str>, channels: Option<u32>) -> String {
+    let mut parts = vec![language_name(language)];
+    if let Some(codec) = codec {
+        parts.push(codec.to_string());
+    }
+    if let Some(channels) = channels.filter(|channels| *channels > 0) {
+        parts.push(format!("{channels} ch"));
+    }
+    parts.join(" · ")
 }
 
 struct Server {

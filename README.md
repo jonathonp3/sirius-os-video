@@ -31,6 +31,8 @@ Implemented:
 - Fullscreen, About, keyboard transport shortcuts and window-size persistence
 - Volume persistence
 - Display queue and single-source timing for smooth HEVC/VP9 playback
+- Display pipeline reset when switching media, preventing stale frames
+- Audio/subtitle labels with language, codec and channel count
 - Desktop MIME associations for common video/audio containers
 
 Still to do:
@@ -48,16 +50,16 @@ Still to do:
 The first Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.4.0.AppImage
-Pictor-0.4.0.AppImage.zsync
-Pictor-0.4.0.AppImage.sha256
+Pictor-0.4.1.AppImage
+Pictor-0.4.1.AppImage.zsync
+Pictor-0.4.1.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.4.0.AppImage
-./Pictor-0.4.0.AppImage
+chmod +x Pictor-0.4.1.AppImage
+./Pictor-0.4.1.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.

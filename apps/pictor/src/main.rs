@@ -32,6 +32,7 @@ struct Ui {
     info: gtk::Label,
     playlist: gtk::ListBox,
     status: gtk::Label,
+    display: RefCell<Option<gst::Pipeline>>,
     inhibit: Rc<RefCell<bool>>,
 }
 
@@ -327,6 +328,7 @@ fn build_ui(app: &adw::Application) {
         info,
         playlist,
         status,
+        display: RefCell::new(Some(display_pipeline.clone())),
         inhibit: Rc::new(RefCell::new(false)),
     });
 
@@ -603,6 +605,13 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
     ) {
         ui.status.set_text(&format!("Open failed: {error}"));
         return;
+    }
+    // The shared-memory source stays connected to the old stream at EOS.
+    // Recreate its state after every open so the new media replaces the
+    // previous frame instead of leaving DS9 (or the last frame) on screen.
+    if let Some(display) = ui.display.borrow().as_ref() {
+        let _ = display.set_state(gst::State::Null);
+        let _ = display.set_state(gst::State::Playing);
     }
     let _ = ui.client.call::<OkResult>("player.play", &EmptyParams {});
     ui.header_title.set_text(

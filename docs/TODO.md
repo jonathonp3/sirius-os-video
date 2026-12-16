@@ -11,7 +11,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [ ] Add playback speed controls.
 - [ ] Add subtitle delay controls.
 - [ ] Add external subtitle loading.
-- [ ] Add subtitle/audio track labels with language and codec names.
+- [x] Audio/subtitle labels include language, codec and channel count.
 - [ ] Add chapters/next/previous marker support (TOC is currently dropped at the GDP boundary).
 - [ ] Resume prompt and visible resume indicator.
 
@@ -26,7 +26,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [ ] Playlist search/filter.
 - [ ] Recently played list.
 - [ ] Refresh a library folder after files are added externally.
-- [ ] Verify clicking any playlist row always switches playback from the current video.
+- [x] Clicking a playlist row loads the queue and switches playback (verify visually).
 - [ ] Add a visible current queue/playlist indicator in the main window.
 
 ## Settings and desktop integration

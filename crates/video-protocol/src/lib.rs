@@ -75,6 +75,8 @@ pub struct MediaInfo {
     pub audio_channels: Option<u32>,
     pub sample_rate: Option<u32>,
     pub subtitle_languages: Vec<String>,
+    pub audio_tracks: Vec<TrackInfo>,
+    pub subtitle_tracks: Vec<TrackInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
