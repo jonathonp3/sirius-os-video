@@ -35,6 +35,7 @@ struct Ui {
     display: RefCell<Option<gst::Pipeline>>,
     seek_source: RefCell<Option<glib::SourceId>>,
     seek_pending: RefCell<Option<i64>>,
+    display_reconnecting: Cell<bool>,
     inhibit: Rc<RefCell<bool>>,
 }
 
@@ -164,7 +165,7 @@ fn build_ui(app: &adw::Application) {
     let open_files = gtk::Button::with_label("Open files");
     let library_button = gtk::Button::with_label("Library");
     let stop = gtk::Button::with_label("Stop");
-    let playlist_toggle = gtk::ToggleButton::with_label("Playlist");
+    let playlist_toggle = gtk::ToggleButton::with_label("Hide playlist");
     playlist_toggle.set_active(true);
     playlist_toggle.set_tooltip_text(Some("Show or hide the playlist"));
     let fullscreen = gtk::Button::with_label("Fullscreen");
@@ -314,7 +315,13 @@ fn build_ui(app: &adw::Application) {
     content.append(&status);
     let playlist_panel_toggle = playlist_panel.clone();
     playlist_toggle.connect_toggled(move |button| {
-        playlist_panel_toggle.set_visible(button.is_active());
+        let visible = button.is_active();
+        playlist_panel_toggle.set_visible(visible);
+        button.set_label(if visible {
+            "Hide playlist"
+        } else {
+            "Show playlist"
+        });
     });
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header_bar);
@@ -344,6 +351,7 @@ fn build_ui(app: &adw::Application) {
         display: RefCell::new(Some(display_pipeline.clone())),
         seek_source: RefCell::new(None),
         seek_pending: RefCell::new(None),
+        display_reconnecting: Cell::new(false),
         inhibit: Rc::new(RefCell::new(false)),
     });
 
@@ -521,16 +529,34 @@ fn wire_transport(
 }
 
 fn seek_to(ui: &Rc<Ui>, position_ms: i64) {
-    // Seek the engine while the display client is still attached. Stopping
-    // the client first can block shmsink's seek while the UI waits for the
-    // RPC. Reconnect the frame stream only after the seek has returned so
-    // picture follows sound without a frozen old frame.
+    // Never touch the engine while the display client is being reconnected:
+    // shmsink's seek can block until a client is attached, and the RPC thread
+    // holds the player mutex while it waits. Queue the latest position instead.
+    if ui.display_reconnecting.get() {
+        *ui.seek_pending.borrow_mut() = Some(position_ms);
+        return;
+    }
+    ui.display_reconnecting.set(true);
+    // Seek the engine while the display client is still attached.
     let _ = ui
         .client
         .call::<OkResult>("player.seek", &SeekParams { position_ms });
     if let Some(display) = ui.display.borrow().as_ref() {
         let _ = display.set_state(gst::State::Null);
         let _ = display.set_state(gst::State::Playing);
+    }
+    ui.display_reconnecting.set(false);
+    // Apply the latest drag position after the reconnected client settles.
+    if ui.seek_pending.borrow().is_some() && ui.seek_source.borrow().is_none() {
+        let delayed = ui.clone();
+        let source = glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+            *delayed.seek_source.borrow_mut() = None;
+            if let Some(position) = delayed.seek_pending.borrow_mut().take() {
+                seek_to(&delayed, position);
+            }
+            ControlFlow::Break
+        });
+        *ui.seek_source.borrow_mut() = Some(source);
     }
 }
 

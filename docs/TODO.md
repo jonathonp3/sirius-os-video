@@ -41,6 +41,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [ ] Add MPRIS media keys and now-playing metadata.
 - [x] Add desktop file MIME associations (verify in GNOME Files).
 - [ ] Verify Pictor appears in the GNOME app grid after Gearlever integration.
+- [ ] Add an in-app update/restart prompt to make clear that a running AppImage is still the old version.
 - [ ] Add file-manager Open With and default-player support.
 - [ ] Single-instance enforcement and activation.
 
