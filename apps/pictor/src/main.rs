@@ -91,6 +91,7 @@ struct Ui {
     seek_pending: RefCell<Option<i64>>,
     inhibit: Rc<RefCell<bool>>,
     media_tags: RefCell<MediaTags>,
+    current_media: RefCell<Option<MediaInfo>>,
     remember_window: Rc<Cell<bool>>,
     resume_enabled: Rc<Cell<bool>>,
     close_to_tray: Rc<Cell<bool>>,
@@ -229,13 +230,28 @@ fn build_ui(app: &adw::Application) {
     fullscreen.set_tooltip_text(Some(
         "Toggle fullscreen (F11). Press F10 or H to hide or show panels.",
     ));
+    let codec_details = gtk::Button::with_label("Codecs & tags");
+    let codec_support = gtk::Button::with_label("Codec support");
     let about = gtk::Button::with_label("About");
+    let tools_menu = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    tools_menu.set_margin_top(6);
+    tools_menu.set_margin_bottom(6);
+    tools_menu.set_margin_start(6);
+    tools_menu.set_margin_end(6);
+    tools_menu.append(&codec_details);
+    tools_menu.append(&codec_support);
+    tools_menu.append(&about);
+    let tools_popover = gtk::Popover::new();
+    tools_popover.set_child(Some(&tools_menu));
+    let tools = gtk::MenuButton::new();
+    tools.set_label("Tools");
+    tools.set_popover(Some(&tools_popover));
     let settings = gtk::Button::with_label("Settings");
     header_bar.pack_start(&open_files);
     header_bar.pack_start(&library_button);
     header_bar.pack_start(&stop);
     header_bar.pack_start(&header_play);
-    header_bar.pack_end(&about);
+    header_bar.pack_end(&tools);
     header_bar.pack_end(&fullscreen);
     header_bar.pack_end(&playlist_toggle);
     header_bar.pack_end(&hide_panels);
@@ -424,6 +440,7 @@ fn build_ui(app: &adw::Application) {
         seek_pending: RefCell::new(None),
         inhibit: Rc::new(RefCell::new(false)),
         media_tags: RefCell::new(MediaTags::default()),
+        current_media: RefCell::new(None),
         remember_window: remember_window_flag,
         resume_enabled: Rc::new(Cell::new(resume_enabled)),
         close_to_tray: Rc::new(Cell::new(close_to_tray)),
@@ -469,8 +486,24 @@ fn build_ui(app: &adw::Application) {
             fullscreen_window.fullscreen();
         }
     });
+    let codec_ui = ui.clone();
+    let codec_popover = tools_popover.clone();
+    codec_details.connect_clicked(move |_| {
+        codec_popover.popdown();
+        show_media_details(&codec_ui);
+    });
+    let support_popover = tools_popover.clone();
+    let support_parent = window.clone();
+    codec_support.connect_clicked(move |_| {
+        support_popover.popdown();
+        show_codec_support(&support_parent);
+    });
     let about_parent = window.clone();
-    about.connect_clicked(move |_| show_about(&about_parent));
+    let about_popover = tools_popover.clone();
+    about.connect_clicked(move |_| {
+        about_popover.popdown();
+        show_about(&about_parent);
+    });
     let poll_ui = ui.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
         poll(&poll_ui);
@@ -680,6 +713,398 @@ fn show_about(parent: &adw::ApplicationWindow) {
     content.append(&comment);
     window.set_child(Some(&content));
     window.present();
+}
+
+fn show_media_details(ui: &Rc<Ui>) {
+    let window = gtk::Window::builder()
+        .title("Codecs & tags")
+        .transient_for(&ui.window)
+        .default_width(680)
+        .default_height(740)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_margin_top(18);
+    content.set_margin_bottom(18);
+    content.set_margin_start(20);
+    content.set_margin_end(20);
+    let state = ui.player.borrow().state();
+    let path = state
+        .uri
+        .as_deref()
+        .and_then(|uri| gst::glib::filename_from_uri(uri).ok().map(|(path, _)| path));
+    let info = ui.current_media.borrow().clone();
+    if let (Some(path), Some(info)) = (path, info) {
+        content.append(&tool_section("FILE"));
+        let file_grid = detail_grid();
+        let mut row = 0;
+        detail_row(&file_grid, row, "Path", path.to_string_lossy().to_string());
+        row += 1;
+        if let Ok(metadata) = std::fs::metadata(&path) {
+            detail_row(&file_grid, row, "Size", format_size(metadata.len()));
+            row += 1;
+        }
+        detail_row(&file_grid, row, "Duration", format_time(info.duration_ms));
+        row += 1;
+        detail_row(
+            &file_grid,
+            row,
+            "Container",
+            info.container
+                .as_deref()
+                .map(display_container)
+                .unwrap_or_else(|| "—".into()),
+        );
+        content.append(&file_grid);
+
+        content.append(&tool_section("CODECS"));
+        let codec_grid = detail_grid();
+        let mut row = 0;
+        detail_row(
+            &codec_grid,
+            row,
+            "Video",
+            info.video_codec
+                .as_deref()
+                .map(display_codec)
+                .unwrap_or_else(|| "—".into()),
+        );
+        row += 1;
+        let resolution = match (info.width, info.height) {
+            (Some(width), Some(height)) => format!("{width}×{height}"),
+            _ => "—".into(),
+        };
+        detail_row(&codec_grid, row, "Resolution", resolution);
+        row += 1;
+        detail_row(
+            &codec_grid,
+            row,
+            "Video bitrate",
+            info.bitrate
+                .map(format_bitrate)
+                .unwrap_or_else(|| "—".into()),
+        );
+        row += 1;
+        detail_row(
+            &codec_grid,
+            row,
+            "Frame rate",
+            info.frame_rate
+                .map(|rate| format!("{rate:.2} fps"))
+                .unwrap_or_else(|| "—".into()),
+        );
+        row += 1;
+        detail_row(
+            &codec_grid,
+            row,
+            "Video depth",
+            info.video_depth
+                .map(|depth| format!("{depth}-bit"))
+                .unwrap_or_else(|| "—".into()),
+        );
+        row += 1;
+        detail_row(
+            &codec_grid,
+            row,
+            "Audio",
+            info.audio_codec
+                .as_deref()
+                .map(display_codec)
+                .unwrap_or_else(|| "—".into()),
+        );
+        row += 1;
+        detail_row(
+            &codec_grid,
+            row,
+            "Audio bitrate",
+            info.audio_bitrate
+                .map(|rate| format_bitrate(rate as u64))
+                .unwrap_or_else(|| "—".into()),
+        );
+        row += 1;
+        detail_row(
+            &codec_grid,
+            row,
+            "Sample rate",
+            info.sample_rate
+                .map(|rate| format!("{rate} Hz"))
+                .unwrap_or_else(|| "—".into()),
+        );
+        row += 1;
+        detail_row(
+            &codec_grid,
+            row,
+            "Channels",
+            info.audio_channels
+                .map(|channels| channels.to_string())
+                .unwrap_or_else(|| "—".into()),
+        );
+        row += 1;
+        let audio_tracks = if info.audio_tracks.is_empty() {
+            "—".into()
+        } else {
+            info.audio_tracks
+                .iter()
+                .map(|track| track.label.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        detail_row(&codec_grid, row, "Audio tracks", audio_tracks);
+        row += 1;
+        let subtitle_tracks = if info.subtitle_tracks.is_empty() {
+            "—".into()
+        } else {
+            info.subtitle_tracks
+                .iter()
+                .map(|track| track.label.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        detail_row(&codec_grid, row, "Subtitle tracks", subtitle_tracks);
+        row += 1;
+        let subtitle_languages = if info.subtitle_languages.is_empty() {
+            "—".into()
+        } else {
+            info.subtitle_languages.join(", ")
+        };
+        detail_row(&codec_grid, row, "Subtitle languages", subtitle_languages);
+        content.append(&codec_grid);
+
+        let chapters = ui.player.borrow().chapters();
+        if !chapters.is_empty() {
+            content.append(&tool_section("CHAPTERS"));
+            let chapter_grid = detail_grid();
+            for (row, chapter) in chapters.iter().enumerate() {
+                detail_row(
+                    &chapter_grid,
+                    row as i32,
+                    &format_time(chapter.start_ms),
+                    chapter.title.clone(),
+                );
+            }
+            content.append(&chapter_grid);
+        }
+
+        content.append(&tool_section("TAGS"));
+        if info.tags.is_empty() {
+            let empty = gtk::Label::new(Some("No tags found in this file."));
+            empty.set_xalign(0.0);
+            empty.add_css_class("dim-label");
+            content.append(&empty);
+        } else {
+            let tag_grid = detail_grid();
+            for (row, tag) in info.tags.iter().enumerate() {
+                detail_row(
+                    &tag_grid,
+                    row as i32,
+                    &pretty_tag_key(&tag.key),
+                    tag.value.clone(),
+                );
+            }
+            content.append(&tag_grid);
+        }
+    } else {
+        let empty = gtk::Label::new(Some(
+            "No media loaded. Open a video or audio file to inspect its codecs and tags.",
+        ));
+        empty.set_wrap(true);
+        empty.add_css_class("dim-label");
+        content.append(&empty);
+    }
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&content));
+    window.set_child(Some(&scroll));
+    window.present();
+}
+
+fn show_codec_support(parent: &adw::ApplicationWindow) {
+    let window = gtk::Window::builder()
+        .title("Codec support")
+        .transient_for(parent)
+        .default_width(640)
+        .default_height(680)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_margin_top(18);
+    content.set_margin_bottom(18);
+    content.set_margin_start(20);
+    content.set_margin_end(20);
+    let version = gst::version_string();
+    let version = version.strip_prefix("GStreamer ").unwrap_or(&version);
+    let intro = gtk::Label::new(Some(&format!(
+        "Host GStreamer {version} — availability depends on installed plugins."
+    )));
+    intro.set_xalign(0.0);
+    intro.set_wrap(true);
+    intro.add_css_class("dim-label");
+    content.append(&intro);
+    content.append(&tool_section("VIDEO DECODERS"));
+    content.append(&codec_support_grid(&[
+        (
+            "H.264 / AVC",
+            &["avdec_h264", "vaapih264dec", "openh264dec"],
+        ),
+        (
+            "H.265 / HEVC",
+            &["avdec_hevc", "vaapihevcdec", "v4l2slh265dec"],
+        ),
+        ("VP8", &["vp8dec", "vaapivp8dec"]),
+        ("VP9", &["vp9dec", "vaapivp9dec"]),
+        ("AV1", &["dav1ddec", "avdec_av1", "vaapiav1dec"]),
+        ("MPEG-2", &["mpeg2dec", "avdec_mpeg2video"]),
+        ("MPEG-4", &["avdec_mpeg4"]),
+        ("Theora", &["theoradec"]),
+    ]));
+    content.append(&tool_section("AUDIO DECODERS"));
+    content.append(&codec_support_grid(&[
+        ("AAC", &["avdec_aac", "faad"]),
+        ("MP3", &["mpg123audiodec", "avdec_mp3"]),
+        ("Opus", &["opusdec"]),
+        ("Vorbis", &["vorbisdec"]),
+        ("FLAC", &["flacdec"]),
+        ("AC-3", &["a52dec", "avdec_ac3"]),
+        ("E-AC-3", &["avdec_eac3"]),
+        ("DTS", &["avdec_dts"]),
+        ("ALAC", &["avdec_alac"]),
+    ]));
+    content.append(&tool_section("CONTAINER DEMUXERS"));
+    content.append(&codec_support_grid(&[
+        ("MP4 / MOV", &["qtdemux"]),
+        ("Matroska / WebM", &["matroskademux"]),
+        ("AVI", &["avidemux"]),
+        ("MPEG-TS", &["tsdemux"]),
+        ("MPEG-PS", &["mpegpsdemux"]),
+        ("Ogg", &["oggdemux"]),
+        ("FLV", &["flvdemux"]),
+    ]));
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&content));
+    window.set_child(Some(&scroll));
+    window.present();
+}
+
+fn codec_support_grid(rows: &[(&str, &[&str])]) -> gtk::Grid {
+    let grid = detail_grid();
+    for (row, (label, elements)) in rows.iter().enumerate() {
+        let available: Vec<&str> = elements
+            .iter()
+            .copied()
+            .filter(|element| gst::ElementFactory::find(element).is_some())
+            .collect();
+        let status = if available.is_empty() {
+            "Missing".to_string()
+        } else {
+            available.join(", ")
+        };
+        detail_row(&grid, row as i32, label, status);
+    }
+    grid
+}
+
+fn tool_section(title: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(title));
+    label.set_xalign(0.0);
+    label.add_css_class("section-title");
+    label
+}
+
+fn detail_grid() -> gtk::Grid {
+    let grid = gtk::Grid::new();
+    grid.set_column_spacing(18);
+    grid.set_row_spacing(6);
+    grid.set_hexpand(true);
+    grid
+}
+
+fn detail_row(grid: &gtk::Grid, row: i32, label: &str, value: String) {
+    let key = gtk::Label::new(Some(label));
+    key.set_xalign(0.0);
+    key.set_valign(gtk::Align::Start);
+    key.add_css_class("dim-label");
+    let value = gtk::Label::new(Some(&value));
+    value.set_xalign(0.0);
+    value.set_selectable(true);
+    value.set_wrap(true);
+    value.set_hexpand(true);
+    grid.attach(&key, 0, row, 1, 1);
+    grid.attach(&value, 1, row, 1, 1);
+}
+
+fn pretty_tag_key(key: &str) -> String {
+    let mut result = String::new();
+    let mut uppercase = true;
+    for character in key.replace(['-', '_'], " ").chars() {
+        if character.is_whitespace() {
+            result.push(' ');
+            uppercase = true;
+        } else if uppercase {
+            result.extend(character.to_uppercase());
+            uppercase = false;
+        } else {
+            result.push(character);
+        }
+    }
+    result
+}
+
+fn display_container(container: &str) -> String {
+    match container {
+        "video/x-matroska" => "Matroska".into(),
+        "video/quicktime" | "video/mp4" => "MP4 / QuickTime".into(),
+        "video/webm" => "WebM".into(),
+        "video/x-msvideo" => "AVI".into(),
+        "video/mpeg" => "MPEG".into(),
+        "audio/x-flac" => "FLAC".into(),
+        other => other.to_string(),
+    }
+}
+
+fn display_codec(codec: &str) -> String {
+    match codec {
+        "video/x-h264" => "H.264 / AVC".into(),
+        "video/x-h265" => "H.265 / HEVC".into(),
+        "video/x-vp8" => "VP8".into(),
+        "video/x-vp9" => "VP9".into(),
+        "video/x-av1" => "AV1".into(),
+        "video/x-mpeg2" | "video/mpeg" => "MPEG-2".into(),
+        "video/x-mpeg4" | "video/x-msmpeg4" => "MPEG-4".into(),
+        "audio/x-aac" => "AAC".into(),
+        "audio/mpeg" | "audio/x-mp3" => "MP3".into(),
+        "audio/x-opus" => "Opus".into(),
+        "audio/x-vorbis" => "Vorbis".into(),
+        "audio/x-flac" => "FLAC".into(),
+        "audio/x-ac3" => "AC-3".into(),
+        "audio/x-eac3" => "E-AC-3".into(),
+        "audio/x-dts" => "DTS".into(),
+        other => other.to_string(),
+    }
+}
+
+fn format_bitrate(bitrate: u64) -> String {
+    if bitrate >= 1_000_000 {
+        format!("{:.2} Mbps", bitrate as f64 / 1_000_000.0)
+    } else if bitrate >= 1_000 {
+        format!("{:.0} kbps", bitrate as f64 / 1_000.0)
+    } else if bitrate > 0 {
+        format!("{bitrate} bps")
+    } else {
+        "—".into()
+    }
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1_073_741_824 {
+        format!("{:.2} GiB", bytes as f64 / 1_073_741_824.0)
+    } else if bytes >= 1_048_576 {
+        format!("{:.1} MiB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1024 {
+        format!("{:.0} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 fn wire_transport(
@@ -991,6 +1416,7 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
         return;
     }
     let info = ui.player.borrow_mut().info(uri.as_str()).ok();
+    *ui.current_media.borrow_mut() = info.clone();
     if let Some(info) = &info {
         *ui.media_tags.borrow_mut() = MediaTags {
             title: info.title.clone(),

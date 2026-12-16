@@ -31,6 +31,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [x] Refresh a library folder after files are added externally.
 - [x] Clicking a playlist row loads the queue and switches playback (verify visually).
 - [x] Add a visible current queue/playlist indicator in the main window.
+- [x] Add a Tools menu for current-file codec/tag details and installed codec support.
 - [x] Add a header toggle to show/hide the main playlist.
 - [x] F10/H, Hide panels button, or video double-click toggles all panels; hidden panels stay hidden until toggled.
 - [x] Activating Pictor while open presents the existing window.

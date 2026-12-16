@@ -73,17 +73,31 @@ pub struct MediaInfo {
     pub artist: Option<String>,
     #[serde(default)]
     pub album: Option<String>,
+    #[serde(default)]
+    pub container: Option<String>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
     pub width: Option<i32>,
     pub height: Option<i32>,
     pub frame_rate: Option<f64>,
     pub bitrate: Option<u64>,
+    #[serde(default)]
+    pub video_depth: Option<u32>,
+    #[serde(default)]
+    pub audio_bitrate: Option<u32>,
     pub audio_channels: Option<u32>,
     pub sample_rate: Option<u32>,
     pub subtitle_languages: Vec<String>,
     pub audio_tracks: Vec<TrackInfo>,
     pub subtitle_tracks: Vec<TrackInfo>,
+    #[serde(default)]
+    pub tags: Vec<TagEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TagEntry {
+    pub key: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

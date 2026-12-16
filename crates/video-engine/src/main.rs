@@ -229,14 +229,8 @@ impl Player {
         let audios = info.audio_streams();
         let video = videos.first();
         let audio = audios.first();
-        let video_codec = video.and_then(|stream| stream.caps()).and_then(|caps| {
-            caps.structure(0)
-                .map(|structure| structure.name().to_string())
-        });
-        let audio_codec = audio.and_then(|stream| stream.caps()).and_then(|caps| {
-            caps.structure(0)
-                .map(|structure| structure.name().to_string())
-        });
+        let video_codec = video.and_then(|stream| codec_name(stream.caps()));
+        let audio_codec = audio.and_then(|stream| codec_name(stream.caps()));
         let audio_tracks: Vec<TrackInfo> = info
             .audio_streams()
             .iter()
@@ -271,6 +265,28 @@ impl Player {
                 }
             })
             .collect();
+        let container = info
+            .container_streams()
+            .into_iter()
+            .next()
+            .and_then(|stream| stream.caps())
+            .and_then(|caps| {
+                caps.structure(0)
+                    .map(|structure| structure.name().to_string())
+            })
+            .or_else(|| {
+                info.stream_info()
+                    .and_then(|stream| stream.caps())
+                    .and_then(|caps| {
+                        caps.structure(0)
+                            .map(|structure| structure.name().to_string())
+                    })
+            });
+        let frame_rate = video.and_then(|stream| stream.caps()).and_then(|caps| {
+            let fraction = caps.structure(0)?.get::<gst::Fraction>("framerate").ok()?;
+            (*fraction.0.denom() != 0)
+                .then(|| *fraction.0.numer() as f64 / *fraction.0.denom() as f64)
+        });
         let result = MediaInfo {
             duration_ms: info
                 .duration()
@@ -291,12 +307,15 @@ impl Player {
                 .as_ref()
                 .and_then(|tags| tags.get::<gst::tags::Album>())
                 .map(|value| value.get().to_string()),
+            container,
             video_codec,
             audio_codec,
             width: video.map(|stream| stream.width() as i32),
             height: video.map(|stream| stream.height() as i32),
-            frame_rate: None,
+            frame_rate,
             bitrate: video.map(|stream| stream.bitrate() as u64),
+            video_depth: video.map(|stream| stream.depth()),
+            audio_bitrate: audio.map(|stream| stream.bitrate()),
             audio_channels: audio.map(|stream| stream.channels()),
             sample_rate: audio.map(|stream| stream.sample_rate()),
             subtitle_languages: info
@@ -306,6 +325,7 @@ impl Player {
                 .collect(),
             audio_tracks,
             subtitle_tracks,
+            tags: collect_tags(info.tags()),
         };
         self.audio_tracks = result.audio_tracks.clone();
         self.subtitle_tracks = result.subtitle_tracks.clone();
@@ -313,10 +333,48 @@ impl Player {
     }
 }
 
+fn collect_tags(tags: Option<gst::TagList>) -> Vec<TagEntry> {
+    let Some(tags) = tags else {
+        return Vec::new();
+    };
+    tags.iter()
+        .map(|(key, value)| {
+            let text = if let Ok(value) = value.get::<gst::glib::GString>() {
+                value.to_string()
+            } else if let Ok(value) = value.get::<String>() {
+                value
+            } else if let Ok(value) = value.get::<u32>() {
+                value.to_string()
+            } else if let Ok(value) = value.get::<i32>() {
+                value.to_string()
+            } else if let Ok(value) = value.get::<u64>() {
+                value.to_string()
+            } else if let Ok(value) = value.get::<f64>() {
+                value.to_string()
+            } else {
+                format!("{value:?}")
+            };
+            TagEntry {
+                key: key.to_string(),
+                value: text,
+            }
+        })
+        .collect()
+}
+
 fn codec_name(caps: Option<gst::Caps>) -> Option<String> {
-    let name = caps?.structure(0)?.name().to_string();
+    let caps = caps?;
+    let structure = caps.structure(0)?;
+    let name = structure.name().to_string();
     Some(match name.as_str() {
+        "video/x-h264" => "H.264 / AVC".into(),
+        "video/x-h265" => "H.265 / HEVC".into(),
+        "video/x-vp8" => "VP8".into(),
+        "video/x-vp9" => "VP9".into(),
+        "video/x-av1" => "AV1".into(),
+        "video/x-mpeg2" => "MPEG-2".into(),
         "audio/x-aac" => "AAC".into(),
+        "audio/mpeg" if structure.get::<i32>("mpegversion").ok() == Some(4) => "AAC".into(),
         "audio/mpeg" | "audio/x-mp3" => "MP3".into(),
         "audio/x-ac3" => "AC-3".into(),
         "audio/x-eac3" => "E-AC-3".into(),
