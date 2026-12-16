@@ -60,8 +60,23 @@ fn main() -> glib::ExitCode {
     let app = adw::Application::builder()
         .application_id("org.siriusos.Pictor")
         .build();
-    app.connect_activate(build_ui);
+    app.connect_activate(activate);
     app.run()
+}
+
+fn activate(app: &adw::Application) {
+    // A second invocation (for example from the desktop launcher while the
+    // Gearlever instance is already open) must present the existing window
+    // rather than create a second window behind it.
+    if let Some(window) = app
+        .windows()
+        .into_iter()
+        .find(|window| window.title().is_some_and(|title| title.as_str() == "Pictor"))
+    {
+        window.present();
+        return;
+    }
+    build_ui(app);
 }
 
 fn build_ui(app: &adw::Application) {

@@ -38,6 +38,7 @@ Implemented:
 - Playlist show/hide toggle in the header
 - Header Play/Pause button and fullscreen-by-default startup
 - F10/H, the Hide panels button, or double-clicking the video toggles all panels; hidden panels stay hidden until explicitly toggled
+- Launching Pictor again presents the existing window instead of opening a hidden duplicate
 - Correct audio/video clock sync in the in-process player
 - Audio/subtitle stream labels refresh from real stream metadata
 - Desktop MIME associations for common video/audio containers
@@ -57,16 +58,16 @@ Still to do:
 The first Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.4.8.AppImage
-Pictor-0.4.8.AppImage.zsync
-Pictor-0.4.8.AppImage.sha256
+Pictor-0.4.9.AppImage
+Pictor-0.4.9.AppImage.zsync
+Pictor-0.4.9.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.4.8.AppImage
-./Pictor-0.4.8.AppImage
+chmod +x Pictor-0.4.9.AppImage
+./Pictor-0.4.9.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
