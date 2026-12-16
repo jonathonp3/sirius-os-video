@@ -133,7 +133,7 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     content.append(&section("DESKTOP"));
     let integration = gtk::Label::new(Some(if ui.tray_ready {
-        "Tray icon active; closing the window hides Pictor in the tray."
+        "Tray icon active. Closing the window quits Pictor unless Close window to tray is enabled."
     } else {
         "Tray unavailable; closing the window quits Pictor."
     }));
@@ -141,6 +141,19 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
     integration.set_wrap(true);
     integration.add_css_class("dim-label");
     content.append(&integration);
+    let close_to_tray = gtk::Switch::new();
+    close_to_tray.set_active(ui.close_to_tray.get());
+    close_to_tray.set_halign(gtk::Align::End);
+    close_to_tray.set_sensitive(ui.tray_ready);
+    content.append(&row("Close window to tray", &close_to_tray));
+    {
+        let u = ui.clone();
+        close_to_tray.connect_active_notify(move |switch| {
+            let enabled = switch.is_active();
+            u.close_to_tray.set(enabled);
+            set_setting(&u.client, "close_to_tray", if enabled { "1" } else { "0" });
+        });
+    }
     let default_player = gtk::Button::with_label("Set as default video player");
     let desktop_status = gtk::Label::new(Some(
         "Open With is provided by the installed desktop entry.",

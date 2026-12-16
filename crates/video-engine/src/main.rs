@@ -450,6 +450,7 @@ fn main() -> Result<()> {
     }
     let listener =
         UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
+    listener.set_nonblocking(true)?;
     let store = Store::open(&db)?;
     let saved_volume = store
         .setting("volume")?
@@ -473,6 +474,9 @@ fn main() -> Result<()> {
                 std::thread::spawn(move || {
                     let _ = handle_client(stream, server);
                 });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
             Err(error) => {
                 eprintln!("accept error: {error}");

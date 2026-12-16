@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.6.1" date="2026-12-16">
+      <description><p>Make closing the window quit Pictor and shut down the engine by default; keep close-to-tray as an optional setting.</p></description>
+    </release>
     <release version="0.6.0" date="2026-12-16">
       <description><p>Add playlist polish (reorder, multi-remove, filter, recently played, refresh, delete confirmation, queue indicator) and playback extras (speed, subtitle delay, external subtitles, chapters).</p></description>
     </release>

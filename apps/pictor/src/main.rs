@@ -93,6 +93,7 @@ struct Ui {
     media_tags: RefCell<MediaTags>,
     remember_window: Rc<Cell<bool>>,
     resume_enabled: Rc<Cell<bool>>,
+    close_to_tray: Rc<Cell<bool>>,
     tray_ready: bool,
     mpris_snapshot: Arc<Mutex<MprisSnapshot>>,
     mpris_commands: RefCell<Receiver<MprisCommand>>,
@@ -106,13 +107,18 @@ fn main() -> glib::ExitCode {
         println!("pictor {}", env!("CARGO_PKG_VERSION"));
         return glib::ExitCode::SUCCESS;
     }
+    let shutdown_client = Client::connect_default().ok();
     let app = adw::Application::builder()
         .application_id("org.siriusos.Pictor")
         .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_activate(activate);
     app.connect_open(open_files);
-    app.run()
+    let code = app.run();
+    if let Some(client) = shutdown_client {
+        let _: Result<OkResult, _> = client.call("system.shutdown", &EmptyParams {});
+    }
+    code
 }
 
 fn activate(app: &adw::Application) {
@@ -157,6 +163,7 @@ fn build_ui(app: &adw::Application) {
 
     let resume_enabled = setting_bool(&client, "resume_enabled", true);
     let remember_window = setting_bool(&client, "remember_window", true);
+    let close_to_tray = setting_bool(&client, "close_to_tray", false);
     let playback_rate = setting_f64(&client, "playback_rate", 1.0);
     let subtitle_delay_ms = setting_f64(&client, "subtitle_delay_ms", 0.0).round() as i64;
     let remember_window_flag = Rc::new(Cell::new(remember_window));
@@ -419,6 +426,7 @@ fn build_ui(app: &adw::Application) {
         media_tags: RefCell::new(MediaTags::default()),
         remember_window: remember_window_flag,
         resume_enabled: Rc::new(Cell::new(resume_enabled)),
+        close_to_tray: Rc::new(Cell::new(close_to_tray)),
         tray_ready,
         mpris_snapshot,
         mpris_commands: RefCell::new(mpris_commands),
@@ -493,6 +501,10 @@ fn build_ui(app: &adw::Application) {
     window.connect_close_request(move |_| {
         save_resume(&close_ui);
         if close_ui.tray_ready {
+            if !close_ui.close_to_tray.get() {
+                let _: Result<OkResult, _> = close_client.call("system.shutdown", &EmptyParams {});
+                return glib::Propagation::Proceed;
+            }
             close_ui.window.set_visible(false);
             glib::Propagation::Stop
         } else {

@@ -40,7 +40,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [x] Remember the last file/folder directory across launches.
 - [x] Settings dialog for volume, resume behavior, window size and output device.
 - [x] Window-size persistence with a Remember window size setting.
-- [x] Add a tray icon with Show/Hide/Quit and close-to-tray.
+- [x] Tray icon with Show/Hide/Quit; window close quits by default, close-to-tray is optional.
 - [x] Add MPRIS media keys and now-playing metadata.
 - [x] Add desktop file MIME associations (verify in GNOME Files).
 - [ ] Verify Pictor appears in the GNOME app grid after Gearlever integration.
