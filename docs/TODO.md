@@ -4,7 +4,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 
 ## Playback
 
-- [ ] Verify HEVC/VP9 stutter fixes across 1080p, 4K and 10-bit files.
+- [x] Verify HEVC/VP9 playback on VP9 and 4K 10-bit x265 via the published AppImage.
 - [ ] Test VA-API hardware decode selection versus software decode; keep a software fallback.
 - [ ] Test audio-only files and audio-only playlists.
 - [ ] Improve seek accuracy and add seek preview/grace handling in Pictor.
@@ -35,7 +35,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [ ] Window-size persistence is implemented; verify across multi-monitor/scale changes.
 - [ ] Add a tray icon with Show/Hide/Quit.
 - [ ] Add MPRIS media keys and now-playing metadata.
-- [ ] Add desktop file MIME associations (added in 0.4.0; verify in GNOME Files).
+- [x] Add desktop file MIME associations (verify in GNOME Files).
 - [ ] Verify Pictor appears in the GNOME app grid after Gearlever integration.
 - [ ] Add file-manager Open With and default-player support.
 - [ ] Single-instance enforcement and activation.
@@ -44,7 +44,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 
 - [x] AppImage build script, CI workflow, zsync and sha256 artifacts.
 - [x] Verified extraction and playback from the published AppImage.
-- [x] AppImage uses the host GStreamer 1.28 plugin stack.
+- [x] AppImage uses the host GStreamer plugin stack.
 - [ ] Document required host packages for Fedora, Ubuntu/Debian and Arch.
 - [ ] Test on a clean machine without GStreamer plugins.
 - [ ] Consider bundling a matching GStreamer runtime if AppImage portability is required.

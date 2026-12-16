@@ -30,6 +30,8 @@ Implemented:
 - GTK Pictor window with embedded `gtk4paintablesink` video surface
 - Fullscreen, About, keyboard transport shortcuts and window-size persistence
 - Volume persistence
+- Display queue and single-source timing for smooth HEVC/VP9 playback
+- Desktop MIME associations for common video/audio containers
 
 Still to do:
 
