@@ -7,7 +7,8 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [x] Verify HEVC/VP9 playback on VP9 and 4K 10-bit x265 via the published AppImage.
 - [ ] Test VA-API hardware decode selection versus software decode; keep a software fallback.
 - [ ] Test audio-only files and audio-only playlists.
-- [ ] Improve seek accuracy and add seek preview/grace handling in Pictor.
+- [x] Debounce drag seeks and reconnect the display stream after seeking.
+- [ ] Add seek preview/grace handling and verify long seek sequences.
 - [ ] Add playback speed controls.
 - [ ] Add subtitle delay controls.
 - [ ] Add external subtitle loading.
@@ -31,6 +32,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 
 ## Settings and desktop integration
 
+- [x] Remember the last file/folder directory across launches.
 - [ ] Settings dialog for volume, resume behavior, window size and output device.
 - [ ] Window-size persistence is implemented; verify across multi-monitor/scale changes.
 - [ ] Add a tray icon with Show/Hide/Quit.

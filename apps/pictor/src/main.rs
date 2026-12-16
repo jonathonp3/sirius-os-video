@@ -1,7 +1,7 @@
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -33,6 +33,8 @@ struct Ui {
     playlist: gtk::ListBox,
     status: gtk::Label,
     display: RefCell<Option<gst::Pipeline>>,
+    seek_source: RefCell<Option<glib::SourceId>>,
+    seek_pending: RefCell<Option<i64>>,
     inhibit: Rc<RefCell<bool>>,
 }
 
@@ -329,6 +331,8 @@ fn build_ui(app: &adw::Application) {
         playlist,
         status,
         display: RefCell::new(Some(display_pipeline.clone())),
+        seek_source: RefCell::new(None),
+        seek_pending: RefCell::new(None),
         inhibit: Rc::new(RefCell::new(false)),
     });
 
@@ -362,6 +366,9 @@ fn wire_open(ui: &Rc<Ui>, open_files: &gtk::Button) {
         let dialog = gtk::FileDialog::new();
         dialog.set_title("Open media files");
         dialog.set_modal(true);
+        if let Some(directory) = last_directory(&u) {
+            dialog.set_initial_folder(Some(&gtk::gio::File::for_path(&directory)));
+        }
         let parent = u.window.clone();
         let ui = u.clone();
         dialog.open_multiple(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
@@ -374,6 +381,9 @@ fn wire_open(ui: &Rc<Ui>, open_files: &gtk::Button) {
                         if let Some(path) = file.path() {
                             ui.playlist.append(&track_row(&ui, &path));
                             if index == 0 {
+                                if let Some(parent) = path.parent() {
+                                    remember_directory(&ui, parent);
+                                }
                                 open_file(&ui, &path);
                             }
                         }
@@ -472,12 +482,20 @@ fn wire_transport(
     });
     let u = ui.clone();
     progress.connect_change_value(move |_, _, value| {
-        let _ = u.client.call::<OkResult>(
-            "player.seek",
-            &SeekParams {
-                position_ms: value as i64,
-            },
-        );
+        *u.seek_pending.borrow_mut() = Some(value as i64);
+        if let Some(source) = u.seek_source.borrow_mut().take() {
+            source.remove();
+        }
+        let delayed = u.clone();
+        let source = glib::timeout_add_local(std::time::Duration::from_millis(180), move || {
+            let position = delayed.seek_pending.borrow_mut().take();
+            *delayed.seek_source.borrow_mut() = None;
+            if let Some(position) = position {
+                seek_to(&delayed, position);
+            }
+            ControlFlow::Break
+        });
+        *u.seek_source.borrow_mut() = Some(source);
         glib::Propagation::Proceed
     });
     let u = ui.clone();
@@ -489,6 +507,20 @@ fn wire_transport(
             },
         );
     });
+}
+
+fn seek_to(ui: &Rc<Ui>, position_ms: i64) {
+    // Stop the old display stream first; a seek sends a flush/new segment
+    // through shmsink and the client must reconnect to avoid a frozen frame.
+    if let Some(display) = ui.display.borrow().as_ref() {
+        let _ = display.set_state(gst::State::Null);
+    }
+    let _ = ui
+        .client
+        .call::<OkResult>("player.seek", &SeekParams { position_ms });
+    if let Some(display) = ui.display.borrow().as_ref() {
+        let _ = display.set_state(gst::State::Playing);
+    }
 }
 
 fn wire_tracks(ui: &Rc<Ui>) {
@@ -659,7 +691,7 @@ fn poll(ui: &Rc<Ui>) {
         "Play"
     });
     ui.progress.set_range(0.0, state.duration_ms.max(1) as f64);
-    if !ui.progress.has_focus() {
+    if ui.seek_pending.borrow().is_none() && !ui.progress.has_focus() {
         ui.progress.set_value(state.position_ms as f64);
     }
     ui.time.set_text(&format!(
@@ -738,6 +770,31 @@ fn frame_socket_path() -> PathBuf {
     }
     PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
         .join("sirius-video-frame.sock")
+}
+
+fn last_directory(ui: &Rc<Ui>) -> Option<PathBuf> {
+    let result = ui
+        .client
+        .call::<SettingsGetResult>(
+            "settings.get",
+            &SettingsGetParams {
+                key: "last_directory".into(),
+            },
+        )
+        .ok()?;
+    let path = PathBuf::from(result.value?);
+    path.is_dir().then_some(path)
+}
+
+fn remember_directory(ui: &Rc<Ui>, path: &Path) {
+    let value = path.to_string_lossy().to_string();
+    let _ = ui.client.call::<OkResult>(
+        "settings.set",
+        &SettingsSetParams {
+            key: "last_directory".into(),
+            value,
+        },
+    );
 }
 
 fn window_config_path() -> PathBuf {
@@ -908,6 +965,7 @@ fn refresh_library_content(
             match result {
                 Ok(result) => {
                     label.set_text(&result.path);
+                    remember_directory(ui, Path::new(&result.path));
                     state.borrow_mut().order = result
                         .entries
                         .iter()
@@ -1284,18 +1342,18 @@ fn open_library_window(ui: &Rc<Ui>) {
         &playlists_list,
     );
     refresh_library_playlists(ui, &playlists_list, &state, &content, &label, &status);
-    if let Ok(result) = ui
-        .client
-        .call::<LibraryRootsResult>("library.roots", &EmptyParams {})
-    {
-        if let Some(root) = result.roots.first() {
-            let root_path = root.path.clone();
-            {
-                let mut state = state.borrow_mut();
-                state.mode = LibraryMode::Directory(PathBuf::from(&root_path));
-            }
-            refresh_library_content(ui, &state, &content, &label, &status, &playlists_list);
+    let initial = last_directory(ui).or_else(|| {
+        ui.client
+            .call::<LibraryRootsResult>("library.roots", &EmptyParams {})
+            .ok()
+            .and_then(|result| result.roots.first().map(|root| PathBuf::from(&root.path)))
+    });
+    if let Some(path) = initial {
+        {
+            let mut state = state.borrow_mut();
+            state.mode = LibraryMode::Directory(path);
         }
+        refresh_library_content(ui, &state, &content, &label, &status, &playlists_list);
     }
 
     let add_ui = ui.clone();
@@ -1308,6 +1366,9 @@ fn open_library_window(ui: &Rc<Ui>) {
     add_root.connect_clicked(move |_| {
         let dialog = gtk::FileDialog::new();
         dialog.set_title("Add library folder");
+        if let Some(directory) = last_directory(&add_ui) {
+            dialog.set_initial_folder(Some(&gtk::gio::File::for_path(&directory)));
+        }
         let parent = add_ui.window.clone();
         let client = add_ui.client.clone();
         let roots = add_roots.clone();
@@ -1321,6 +1382,7 @@ fn open_library_window(ui: &Rc<Ui>) {
             let Ok(file) = result else { return };
             let Some(path) = file.path() else { return };
             let path_string = path.to_string_lossy().to_string();
+            remember_directory(&ui, &path);
             let _ = client.call::<LibraryRootsResult>(
                 "library.add_root",
                 &AddRootParams {
@@ -1466,12 +1528,19 @@ fn open_library_window(ui: &Rc<Ui>) {
         let dialog = gtk::FileDialog::new();
         dialog.set_title("Export playlist as M3U8");
         dialog.set_initial_name(Some("playlist.m3u8"));
+        if let Some(directory) = last_directory(&export_ui) {
+            dialog.set_initial_folder(Some(&gtk::gio::File::for_path(&directory)));
+        }
         let parent = export_window.clone();
         let client = export_ui.client.clone();
         let status = export_status.clone();
+        let export_remember = export_ui.clone();
         dialog.save(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
             let Ok(file) = result else { return };
             let Some(path) = file.path() else { return };
+            if let Some(parent) = path.parent() {
+                remember_directory(&export_remember, parent);
+            }
             match client.call::<PlaylistExportResult>(
                 "playlist.export",
                 &PlaylistExportParams {
@@ -1497,6 +1566,9 @@ fn open_library_window(ui: &Rc<Ui>) {
     import_playlist.connect_clicked(move |_| {
         let dialog = gtk::FileDialog::new();
         dialog.set_title("Import M3U8 playlist");
+        if let Some(directory) = last_directory(&import_ui) {
+            dialog.set_initial_folder(Some(&gtk::gio::File::for_path(&directory)));
+        }
         let parent = import_window.clone();
         let ui = import_ui.clone();
         let state = import_state.clone();
@@ -1507,6 +1579,9 @@ fn open_library_window(ui: &Rc<Ui>) {
         dialog.open(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
             let Ok(file) = result else { return };
             let Some(path) = file.path() else { return };
+            if let Some(parent) = path.parent() {
+                remember_directory(&ui, parent);
+            }
             match ui.client.call::<PlaylistGetResult>(
                 "playlist.import",
                 &PlaylistImportParams {

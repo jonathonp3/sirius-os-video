@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.4.2" date="2026-12-16">
+      <description><p>Debounce and reconnect the display on seeks, and remember the last file/folder directory.</p></description>
+    </release>
     <release version="0.4.1" date="2026-12-16">
       <description><p>Reset the display pipeline when switching media, and show stream language/codec/channel labels for audio and subtitles.</p></description>
     </release>
