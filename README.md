@@ -26,7 +26,6 @@ Implemented:
 - Audio and subtitle stream selection
 - Audio-device picker
 - Media information: video/audio codec, resolution, duration, bitrate
-- Resume positions stored per media path
 - GTK Pictor window with embedded `gtk4paintablesink` video surface
 - Fullscreen, About, keyboard transport shortcuts and window-size persistence
 - Volume persistence
@@ -42,32 +41,36 @@ Implemented:
 - Correct audio/video clock sync in the in-process player
 - Audio/subtitle stream labels refresh from real stream metadata
 - Desktop MIME associations for common video/audio containers
+- Settings dialog for volume, output device, resume behavior, window size, default-player setup and update checks
+- Resume positions with automatic resume and a visible resume status
+- Tray icon with Show, Hide to tray, Quit and close-to-tray behavior
+- MPRIS media keys and now-playing metadata
+- Command-line file handling and Open With support for file managers
+- In-app update check and restart prompt
 
 Still to do:
 
-- Settings dialog and window-size persistence
-- Full playlist remove/reorder UI in the Library window
-- Subtitle language labels and external subtitle files
-- Tray integration and MPRIS
-- Playback speed, subtitle delay and search
-- File-manager Open With integration and GNOME menu verification
+- Playlist reorder and multi-remove UI in the Library window
+- Playlist search/filter, recently played and a visible queue indicator
+- Subtitle delay, external subtitle loading and playback speed
+- Chapter/next/previous marker support
 - See [docs/TODO.md](docs/TODO.md) for the current backlog
 
 ## AppImage
 
-The first Pictor AppImage is built by GitHub Actions and published on the `latest` release:
+The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.4.9.AppImage
-Pictor-0.4.9.AppImage.zsync
-Pictor-0.4.9.AppImage.sha256
+Pictor-0.5.0.AppImage
+Pictor-0.5.0.AppImage.zsync
+Pictor-0.5.0.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.4.9.AppImage
-./Pictor-0.4.9.AppImage
+chmod +x Pictor-0.5.0.AppImage
+./Pictor-0.5.0.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
@@ -117,8 +120,6 @@ $XDG_RUNTIME_DIR/sirius-video.sock
 
 ## Next
 
-1. Persistent playlist save/rename and directory browser
-2. Audio-device picker and full stream labels
-3. Settings/About
-4. Resume position, fullscreen, MPRIS and tray
-5. AppImage release pipeline
+1. Playlist editor polish, search/filter and recent/queue indicators
+2. Playback speed, subtitle delay, external subtitles and chapter markers
+3. Codec matrix and clean-machine packaging verification

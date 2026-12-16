@@ -67,6 +67,12 @@ pub struct MediaInfoParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaInfo {
     pub duration_ms: i64,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
     pub width: Option<i32>,
@@ -245,4 +251,21 @@ pub struct SettingsGetResult {
 pub struct SettingsSetParams {
     pub key: String,
     pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResumeGetParams {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResumeGetResult {
+    pub position_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResumeSetParams {
+    pub path: String,
+    pub position_ms: i64,
+    pub duration_ms: i64,
 }

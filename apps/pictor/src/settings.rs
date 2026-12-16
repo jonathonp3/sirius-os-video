@@ -1,0 +1,341 @@
+//! Pictor settings and desktop-integration controls.
+
+use super::*;
+use gtk::gio::prelude::AppInfoExt;
+use gtk::glib;
+use std::process::Command as ProcessCommand;
+use std::sync::mpsc::TryRecvError;
+
+const VIDEO_MIME_TYPES: &[&str] = &[
+    "video/mp4",
+    "video/x-matroska",
+    "video/webm",
+    "video/ogg",
+    "video/x-msvideo",
+    "video/mpeg",
+    "video/quicktime",
+    "video/mp2t",
+    "video/x-m4v",
+];
+
+pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
+    let window = gtk::Window::builder()
+        .title("Pictor Settings")
+        .transient_for(&ui.window)
+        .modal(true)
+        .default_width(500)
+        .default_height(650)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_margin_top(18);
+    content.set_margin_bottom(18);
+    content.set_margin_start(20);
+    content.set_margin_end(20);
+
+    content.append(&section("PLAYBACK"));
+    let volume_label = gtk::Label::new(None);
+    volume_label.set_xalign(0.0);
+    let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
+    volume.set_draw_value(false);
+    volume.set_hexpand(true);
+    let current_volume = ui.player.borrow().volume();
+    volume.set_value(current_volume);
+    volume_label.set_text(&format!("Volume · {}%", (current_volume * 100.0).round()));
+    content.append(&volume_label);
+    content.append(&volume);
+    {
+        let u = ui.clone();
+        let label = volume_label.clone();
+        let main_volume = ui.volume.clone();
+        volume.connect_value_changed(move |scale| {
+            let value = scale.value();
+            label.set_text(&format!("Volume · {}%", (value * 100.0).round()));
+            u.player.borrow().set_volume(value);
+            main_volume.set_value(value);
+            set_setting(&u.client, "volume", value.to_string());
+        });
+    }
+
+    let devices = ui.player.borrow().devices().unwrap_or_default();
+    let names: Vec<String> = if devices.is_empty() {
+        vec!["No output devices".into()]
+    } else {
+        devices.iter().map(|device| device.name.clone()).collect()
+    };
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let device = gtk::DropDown::from_strings(&refs);
+    device.set_selected(ui.device.selected());
+    device.set_sensitive(!devices.is_empty());
+    let device_label = gtk::Label::new(Some("Output device"));
+    device_label.set_xalign(0.0);
+    content.append(&device_label);
+    content.append(&device);
+    {
+        let u = ui.clone();
+        let main_device = ui.device.clone();
+        let names = names.clone();
+        device.connect_selected_notify(move |drop| {
+            let index = drop.selected() as i64;
+            let _ = u.player.borrow().set_device(index);
+            main_device.set_selected(index as u32);
+            if let Some(name) = names.get(index as usize) {
+                set_setting(&u.client, "output_device", name.clone());
+            }
+        });
+    }
+
+    let resume = gtk::Switch::new();
+    resume.set_active(ui.resume_enabled.get());
+    resume.set_halign(gtk::Align::End);
+    let resume_row = row("Resume playback from the last position", &resume);
+    content.append(&resume_row);
+    {
+        let u = ui.clone();
+        resume.connect_active_notify(move |switch| {
+            let enabled = switch.is_active();
+            u.resume_enabled.set(enabled);
+            set_setting(&u.client, "resume_enabled", if enabled { "1" } else { "0" });
+        });
+    }
+
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    content.append(&section("WINDOW"));
+    let remember = gtk::Switch::new();
+    remember.set_active(ui.remember_window.get());
+    remember.set_halign(gtk::Align::End);
+    content.append(&row("Remember window size", &remember));
+    {
+        let u = ui.clone();
+        remember.connect_active_notify(move |switch| {
+            let enabled = switch.is_active();
+            u.remember_window.set(enabled);
+            set_setting(
+                &u.client,
+                "remember_window",
+                if enabled { "1" } else { "0" },
+            );
+        });
+    }
+    let reset_size = gtk::Button::with_label("Reset window size");
+    let reset_label = gtk::Label::new(Some("The saved size is 1180×760."));
+    reset_label.set_xalign(0.0);
+    reset_label.add_css_class("dim-label");
+    {
+        let label = reset_label.clone();
+        reset_size.connect_clicked(move |_| {
+            save_window_size(1180, 760);
+            label.set_text("Saved window size reset to 1180×760 for the next launch.");
+        });
+    }
+    content.append(&reset_size);
+    content.append(&reset_label);
+
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    content.append(&section("DESKTOP"));
+    let integration = gtk::Label::new(Some(if ui.tray_ready {
+        "Tray icon active; closing the window hides Pictor in the tray."
+    } else {
+        "Tray unavailable; closing the window quits Pictor."
+    }));
+    integration.set_xalign(0.0);
+    integration.set_wrap(true);
+    integration.add_css_class("dim-label");
+    content.append(&integration);
+    let default_player = gtk::Button::with_label("Set as default video player");
+    let desktop_status = gtk::Label::new(Some(
+        "Open With is provided by the installed desktop entry.",
+    ));
+    desktop_status.set_xalign(0.0);
+    desktop_status.set_wrap(true);
+    desktop_status.add_css_class("dim-label");
+    {
+        let label = desktop_status.clone();
+        default_player.connect_clicked(move |_| set_default_player(&label));
+    }
+    content.append(&default_player);
+    content.append(&desktop_status);
+
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    content.append(&section("UPDATES"));
+    let version = gtk::Label::new(Some(&format!(
+        "Running Pictor {}",
+        env!("CARGO_PKG_VERSION")
+    )));
+    version.set_xalign(0.0);
+    content.append(&version);
+    let update_note = gtk::Label::new(Some(
+        "Gearlever updates Pictor. A running window keeps using the old version until you restart it.",
+    ));
+    update_note.set_xalign(0.0);
+    update_note.set_wrap(true);
+    update_note.add_css_class("dim-label");
+    content.append(&update_note);
+    let update_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let check_updates = gtk::Button::with_label("Check for updates");
+    let restart = gtk::Button::with_label(if std::env::var_os("APPIMAGE").is_some() {
+        "Restart Pictor"
+    } else {
+        "Quit Pictor"
+    });
+    update_buttons.append(&check_updates);
+    update_buttons.append(&restart);
+    let update_status = gtk::Label::new(None);
+    update_status.set_xalign(0.0);
+    update_status.set_wrap(true);
+    {
+        let label = update_status.clone();
+        check_updates.connect_clicked(move |_| check_for_updates(&label));
+    }
+    {
+        let u = ui.clone();
+        let a = app.clone();
+        restart.connect_clicked(move |_| restart_pictor(&u, &a));
+    }
+    content.append(&update_buttons);
+    content.append(&update_status);
+
+    let close = gtk::Button::with_label("Close");
+    close.set_halign(gtk::Align::End);
+    let close_window = window.clone();
+    close.connect_clicked(move |_| close_window.close());
+    content.append(&close);
+
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&content));
+    window.set_child(Some(&scroll));
+    window.present();
+}
+
+fn section(title: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(title));
+    label.set_xalign(0.0);
+    label.add_css_class("section-title");
+    label
+}
+
+fn row(label: &str, control: &gtk::Switch) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let title = gtk::Label::new(Some(label));
+    title.set_xalign(0.0);
+    title.set_hexpand(true);
+    row.append(&title);
+    row.append(control);
+    row
+}
+
+fn set_default_player(status: &gtk::Label) {
+    let executable = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok());
+    let Some(executable) = executable else {
+        status.set_text("Could not find the running Pictor executable.");
+        return;
+    };
+    let command = format!("\"{}\" %U", executable.display());
+    let info = match gtk::gio::AppInfo::create_from_commandline(
+        command,
+        Some("Pictor"),
+        gtk::gio::AppInfoCreateFlags::NONE,
+    ) {
+        Ok(info) => info,
+        Err(error) => {
+            status.set_text(&format!("Could not create the Open With handler: {error}"));
+            return;
+        }
+    };
+    let mut failed = 0;
+    for mime in VIDEO_MIME_TYPES {
+        if info.set_as_default_for_type(mime).is_err() {
+            failed += 1;
+        }
+    }
+    if failed == 0 {
+        status.set_text("Pictor is now the default player for common video formats.");
+    } else {
+        status.set_text("Could not set all video associations. Check the install and try again.");
+    }
+}
+
+fn check_for_updates(status: &gtk::Label) {
+    status.set_text("Checking for updates…");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = std::process::Command::new("curl")
+            .args([
+                "-fsSL",
+                "--max-time",
+                "8",
+                "-H",
+                "User-Agent: Pictor-Update-Check",
+                "https://api.github.com/repos/jonathonp3/sirius-os-video/releases/tags/latest",
+            ])
+            .output()
+            .ok()
+            .and_then(|output| {
+                if !output.status.success() {
+                    return None;
+                }
+                let value: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+                let assets = value.get("assets")?.as_array()?;
+                assets.iter().find_map(|asset| {
+                    let name = asset.get("name")?.as_str()?;
+                    name.strip_prefix("Pictor-")
+                        .and_then(|name| name.strip_suffix(".AppImage"))
+                        .map(str::to_string)
+                })
+            });
+        let _ = sender.send(result);
+    });
+    let status = status.clone();
+    glib::timeout_add_local(
+        std::time::Duration::from_millis(150),
+        move || match receiver.try_recv() {
+            Ok(Some(latest)) => {
+                let current = env!("CARGO_PKG_VERSION");
+                if version_newer(&latest, current) {
+                    status.set_text(&format!(
+                        "Pictor {latest} is available. Update through Gearlever, then restart Pictor."
+                    ));
+                } else {
+                    status.set_text(&format!("Pictor is up to date ({current})."));
+                }
+                glib::ControlFlow::Break
+            }
+            Ok(None) => {
+                status.set_text(
+                    "Could not check for updates. Open the releases page in your browser.",
+                );
+                glib::ControlFlow::Break
+            }
+            Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(TryRecvError::Disconnected) => {
+                status.set_text("Update check stopped unexpectedly.");
+                glib::ControlFlow::Break
+            }
+        },
+    );
+}
+
+fn version_newer(latest: &str, current: &str) -> bool {
+    let parse = |version: &str| -> Vec<u64> {
+        version
+            .split('.')
+            .map(|part| part.parse::<u64>().unwrap_or(0))
+            .collect()
+    };
+    parse(latest) > parse(current)
+}
+
+fn restart_pictor(ui: &Rc<Ui>, app: &adw::Application) {
+    save_resume(ui);
+    let _: Result<OkResult, _> = ui.client.call("system.shutdown", &EmptyParams {});
+    if let Some(image) = std::env::var_os("APPIMAGE") {
+        let _ = ProcessCommand::new("sh")
+            .args(["-c", "sleep 1; exec \"$1\"", "sh"])
+            .arg(image)
+            .spawn();
+    }
+    app.quit();
+}

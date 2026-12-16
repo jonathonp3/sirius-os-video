@@ -16,7 +16,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [x] Audio/subtitle labels include language, codec and channel count.
 - [x] Verify local playback clock sync over a long run.
 - [ ] Add chapters/next/previous marker support (TOC is currently dropped at the GDP boundary).
-- [ ] Resume prompt and visible resume indicator.
+- [x] Resume playback with a visible resume status.
 
 ## Library and playlists
 
@@ -38,15 +38,15 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 ## Settings and desktop integration
 
 - [x] Remember the last file/folder directory across launches.
-- [ ] Settings dialog for volume, resume behavior, window size and output device.
-- [ ] Window-size persistence is implemented; verify across multi-monitor/scale changes.
-- [ ] Add a tray icon with Show/Hide/Quit.
-- [ ] Add MPRIS media keys and now-playing metadata.
+- [x] Settings dialog for volume, resume behavior, window size and output device.
+- [x] Window-size persistence with a Remember window size setting.
+- [x] Add a tray icon with Show/Hide/Quit and close-to-tray.
+- [x] Add MPRIS media keys and now-playing metadata.
 - [x] Add desktop file MIME associations (verify in GNOME Files).
 - [ ] Verify Pictor appears in the GNOME app grid after Gearlever integration.
-- [ ] Add an in-app update/restart prompt to make clear that a running AppImage is still the old version.
-- [ ] Add file-manager Open With and default-player support.
-- [ ] Single-instance enforcement and activation.
+- [x] Add an in-app update check and restart prompt.
+- [x] Add file-manager Open With and default-player support.
+- [x] Single-instance enforcement and activation.
 
 ## AppImage and packaging
 

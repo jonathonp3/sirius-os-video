@@ -3,6 +3,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use adw::prelude::*;
 use glib::ControlFlow;
@@ -12,8 +15,22 @@ use libadwaita as adw;
 use sirius_video_client::Client;
 use sirius_video_protocol::*;
 
+thread_local! {
+    static CURRENT_UI: RefCell<Option<Rc<Ui>>> = RefCell::new(None);
+}
+
 mod player;
 use player::LocalPlayer;
+mod mpris;
+use mpris::{Command as MprisCommand, MprisSnapshot};
+mod settings;
+
+#[derive(Clone, Default)]
+struct MediaTags {
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+}
 
 struct Ui {
     client: Client,
@@ -48,6 +65,13 @@ struct Ui {
     seek_source: RefCell<Option<glib::SourceId>>,
     seek_pending: RefCell<Option<i64>>,
     inhibit: Rc<RefCell<bool>>,
+    media_tags: RefCell<MediaTags>,
+    remember_window: Rc<Cell<bool>>,
+    resume_enabled: Rc<Cell<bool>>,
+    tray_ready: bool,
+    mpris_snapshot: Arc<Mutex<MprisSnapshot>>,
+    mpris_commands: RefCell<Receiver<MprisCommand>>,
+    last_resume_save: RefCell<Option<Instant>>,
 }
 
 fn main() -> glib::ExitCode {
@@ -59,8 +83,10 @@ fn main() -> glib::ExitCode {
     }
     let app = adw::Application::builder()
         .application_id("org.siriusos.Pictor")
+        .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_activate(activate);
+    app.connect_open(open_files);
     app.run()
 }
 
@@ -68,15 +94,29 @@ fn activate(app: &adw::Application) {
     // A second invocation (for example from the desktop launcher while the
     // Gearlever instance is already open) must present the existing window
     // rather than create a second window behind it.
-    if let Some(window) = app
-        .windows()
-        .into_iter()
-        .find(|window| window.title().is_some_and(|title| title.as_str() == "Pictor"))
-    {
+    if let Some(window) = app.windows().into_iter().find(|window| {
+        window
+            .title()
+            .is_some_and(|title| title.as_str() == "Pictor")
+    }) {
         window.present();
         return;
     }
     build_ui(app);
+}
+
+fn open_files(app: &adw::Application, files: &[gtk::gio::File], _hint: &str) {
+    if CURRENT_UI.with(|slot| slot.borrow().is_none()) {
+        build_ui(app);
+    }
+    let Some(ui) = CURRENT_UI.with(|slot| slot.borrow().clone()) else {
+        return;
+    };
+    let paths: Vec<PathBuf> = files.iter().filter_map(|file| file.path()).collect();
+    if !paths.is_empty() {
+        open_paths(&ui, &paths);
+    }
+    ui.window.present();
 }
 
 fn build_ui(app: &adw::Application) {
@@ -90,7 +130,15 @@ fn build_ui(app: &adw::Application) {
         }
     };
 
-    let (window_width, window_height) = load_window_size().unwrap_or((1180, 760));
+    let resume_enabled = setting_bool(&client, "resume_enabled", true);
+    let remember_window = setting_bool(&client, "remember_window", true);
+    let remember_window_flag = Rc::new(Cell::new(remember_window));
+    let saved_window = if remember_window {
+        load_window_size()
+    } else {
+        None
+    };
+    let (window_width, window_height) = saved_window.unwrap_or((1180, 760));
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Pictor")
@@ -101,7 +149,11 @@ fn build_ui(app: &adw::Application) {
 
     let saved_size = Rc::new(RefCell::new(Some((window.width(), window.height()))));
     let size_window = window.clone();
+    let remember_window_saver = remember_window_flag.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        if !remember_window_saver.get() {
+            return ControlFlow::Continue;
+        }
         if size_window.is_maximized() || size_window.is_fullscreen() {
             return ControlFlow::Continue;
         }
@@ -113,11 +165,11 @@ fn build_ui(app: &adw::Application) {
         ControlFlow::Continue
     });
 
-    let close_client = client.clone();
-    window.connect_close_request(move |_| {
-        let _: Result<OkResult, _> = close_client.call("system.shutdown", &EmptyParams {});
-        glib::Propagation::Proceed
-    });
+    let (tray_sender, tray_receiver) = std::sync::mpsc::channel();
+    let tray_ready = sirius_video_tray::spawn("sirius-video-pictor", "Pictor", tray_sender);
+    let (mpris_sender, mpris_commands) = std::sync::mpsc::channel();
+    let mpris_snapshot = Arc::new(Mutex::new(MprisSnapshot::default()));
+    mpris::spawn(mpris_sender, mpris_snapshot.clone());
 
     let header_bar = adw::HeaderBar::new();
     let header_play = gtk::Button::with_label("Play");
@@ -139,6 +191,7 @@ fn build_ui(app: &adw::Application) {
         "Toggle fullscreen (F11). Press F10 or H to hide or show panels.",
     ));
     let about = gtk::Button::with_label("About");
+    let settings = gtk::Button::with_label("Settings");
     header_bar.pack_start(&open_files);
     header_bar.pack_start(&library_button);
     header_bar.pack_start(&stop);
@@ -147,6 +200,7 @@ fn build_ui(app: &adw::Application) {
     header_bar.pack_end(&fullscreen);
     header_bar.pack_end(&playlist_toggle);
     header_bar.pack_end(&hide_panels);
+    header_bar.pack_end(&settings);
 
     let video = gtk::Picture::new();
     video.set_content_fit(gtk::ContentFit::Contain);
@@ -172,6 +226,7 @@ fn build_ui(app: &adw::Application) {
             return;
         }
     };
+    local_player.set_volume(setting_f64(&client, "volume", 0.8));
     let object = sink.property::<glib::Object>("paintable");
     if let Ok(paintable) = object.downcast::<gtk::gdk::Paintable>() {
         video.set_paintable(Some(&paintable));
@@ -291,6 +346,13 @@ fn build_ui(app: &adw::Application) {
         seek_source: RefCell::new(None),
         seek_pending: RefCell::new(None),
         inhibit: Rc::new(RefCell::new(false)),
+        media_tags: RefCell::new(MediaTags::default()),
+        remember_window: remember_window_flag,
+        resume_enabled: Rc::new(Cell::new(resume_enabled)),
+        tray_ready,
+        mpris_snapshot,
+        mpris_commands: RefCell::new(mpris_commands),
+        last_resume_save: RefCell::new(None),
     });
 
     wire_open(&ui, &open_files);
@@ -304,6 +366,9 @@ fn build_ui(app: &adw::Application) {
         show_panels(&full_ui, true);
     });
     wire_devices(&ui);
+    let settings_ui = ui.clone();
+    let settings_app = app.clone();
+    settings.connect_clicked(move |_| settings::open(&settings_ui, &settings_app));
     let hide_ui = ui.clone();
     hide_panels.connect_clicked(move |_| {
         show_panels(&hide_ui, false);
@@ -331,6 +396,41 @@ fn build_ui(app: &adw::Application) {
     glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
         poll(&poll_ui);
         ControlFlow::Continue
+    });
+    let tray_ui = ui.clone();
+    let tray_app = app.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+        while let Ok(action) = tray_receiver.try_recv() {
+            match action {
+                sirius_video_tray::Action::Show => tray_ui.window.present(),
+                sirius_video_tray::Action::Hide => {
+                    save_resume(&tray_ui);
+                    tray_ui.window.set_visible(false);
+                }
+                sirius_video_tray::Action::Quit => {
+                    save_resume(&tray_ui);
+                    let _: Result<OkResult, _> =
+                        tray_ui.client.call("system.shutdown", &EmptyParams {});
+                    tray_app.quit();
+                }
+            }
+        }
+        ControlFlow::Continue
+    });
+    let close_ui = ui.clone();
+    let close_client = ui.client.clone();
+    window.connect_close_request(move |_| {
+        save_resume(&close_ui);
+        if close_ui.tray_ready {
+            close_ui.window.set_visible(false);
+            glib::Propagation::Stop
+        } else {
+            let _: Result<OkResult, _> = close_client.call("system.shutdown", &EmptyParams {});
+            glib::Propagation::Proceed
+        }
+    });
+    CURRENT_UI.with(|slot| {
+        *slot.borrow_mut() = Some(ui.clone());
     });
     window.present();
     window.fullscreen();
@@ -361,6 +461,7 @@ fn wire_shortcuts(ui: &Rc<Ui>) {
                 let state = u.player.borrow().state();
                 if state.state == "playing" {
                     let _ = u.player.borrow().pause();
+                    save_resume(&u);
                 } else {
                     let _ = u.player.borrow().play();
                 }
@@ -416,22 +517,18 @@ fn wire_open(ui: &Rc<Ui>, open_files: &gtk::Button) {
         let ui = u.clone();
         dialog.open_multiple(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
             if let Ok(model) = result {
+                let mut paths = Vec::new();
                 for index in 0..model.n_items() {
                     if let Some(file) = model
                         .item(index)
                         .and_then(|item| item.downcast::<gtk::gio::File>().ok())
                     {
                         if let Some(path) = file.path() {
-                            ui.playlist.append(&track_row(&ui, &path));
-                            if index == 0 {
-                                if let Some(parent) = path.parent() {
-                                    remember_directory(&ui, parent);
-                                }
-                                open_file(&ui, &path);
-                            }
+                            paths.push(path);
                         }
                     }
                 }
+                open_paths(&ui, &paths);
             }
         });
     });
@@ -447,14 +544,31 @@ fn wire_devices(ui: &Rc<Ui>) {
     ui.volume.set_value(state.volume);
     let devices = ui.player.borrow().devices().unwrap_or_default();
     let names: Vec<String> = devices.iter().map(|device| device.name.clone()).collect();
+    let saved = setting_string(&ui.client, "output_device");
+    let selected = devices
+        .iter()
+        .position(|device| Some(&device.name) == saved.as_ref())
+        .unwrap_or(0);
+    if selected > 0 {
+        let _ = ui.player.borrow().set_device(selected as i64);
+    }
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let model = gtk::StringList::new(&refs);
     ui.device.set_model(Some(&model));
-    ui.device.set_selected(0);
+    ui.device.set_selected(selected as u32);
     let u = ui.clone();
     ui.device.connect_selected_notify(move |drop| {
         let index = drop.selected() as i64;
         let _ = u.player.borrow().set_device(index);
+        if let Some(name) = names.get(index as usize) {
+            let _ = u.client.call::<OkResult>(
+                "settings.set",
+                &SettingsSetParams {
+                    key: "output_device".into(),
+                    value: name.clone(),
+                },
+            );
+        }
     });
 }
 
@@ -495,6 +609,7 @@ fn wire_transport(
         let state = u.player.borrow().state();
         if state.state == "playing" {
             let _ = u.player.borrow().pause();
+            save_resume(&u);
         } else {
             let _ = u.player.borrow().play();
         }
@@ -504,12 +619,14 @@ fn wire_transport(
         let state = u.player.borrow().state();
         if state.state == "playing" {
             let _ = u.player.borrow().pause();
+            save_resume(&u);
         } else {
             let _ = u.player.borrow().play();
         }
     });
     let u = ui.clone();
     stop.connect_clicked(move |_| {
+        save_resume(&u);
         let _ = u.player.borrow_mut().stop();
         u.header_title.set_text("Nothing playing");
     });
@@ -562,6 +679,7 @@ fn seek_to(ui: &Rc<Ui>, position_ms: i64) {
         });
         *ui.seek_source.borrow_mut() = Some(source);
     }
+    save_resume(ui);
 }
 
 fn wire_tracks(ui: &Rc<Ui>) {
@@ -654,7 +772,49 @@ fn open_file(ui: &Rc<Ui>, path: &std::path::Path) {
     open_path(ui, path);
 }
 
+fn open_paths(ui: &Rc<Ui>, paths: &[PathBuf]) {
+    let paths: Vec<PathBuf> = {
+        let mut seen = HashSet::new();
+        paths
+            .iter()
+            .filter(|path| seen.insert((*path).clone()))
+            .cloned()
+            .collect()
+    };
+    let paths = paths.as_slice();
+    if paths.is_empty() {
+        return;
+    }
+    clear_list(&ui.playlist);
+    let items: Vec<PlaylistItem> = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| PlaylistItem {
+            entry_id: index as i64,
+            position: index as i64,
+            path: path.to_string_lossy().to_string(),
+            title: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string(),
+            duration_ms: 0,
+        })
+        .collect();
+    *ui.queue.borrow_mut() = items;
+    ui.queue_index.set(0);
+    ui.eos_handled.set(false);
+    for path in paths {
+        ui.playlist.append(&track_row(ui, path));
+    }
+    if let Some(parent) = paths[0].parent() {
+        remember_directory(ui, parent);
+    }
+    open_path(ui, &paths[0]);
+}
+
 fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
+    save_resume(ui);
     let Ok(uri) = gst::glib::filename_to_uri(path, None) else {
         ui.status.set_text("Invalid file path");
         return;
@@ -663,17 +823,13 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
         ui.status.set_text(&format!("Open failed: {error}"));
         return;
     }
-    if let Err(error) = ui.player.borrow().play() {
-        ui.status.set_text(&format!("Play failed: {error}"));
-        return;
-    }
-    ui.header_title.set_text(
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .as_ref(),
-    );
-    if let Ok(info) = ui.player.borrow_mut().info(uri.as_str()) {
+    let info = ui.player.borrow_mut().info(uri.as_str()).ok();
+    if let Some(info) = &info {
+        *ui.media_tags.borrow_mut() = MediaTags {
+            title: info.title.clone(),
+            artist: info.artist.clone(),
+            album: info.album.clone(),
+        };
         let video = match (info.width, info.height) {
             (Some(width), Some(height)) => format!("{width}×{height}"),
             _ => "audio only".into(),
@@ -691,11 +847,51 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
                 .unwrap_or_else(|| "—".into()),
             format_time(info.duration_ms),
         ));
+    } else {
+        *ui.media_tags.borrow_mut() = MediaTags::default();
+        ui.info.set_text("No media loaded");
     }
+    if ui.resume_enabled.get() {
+        let resume = ui
+            .client
+            .call::<ResumeGetResult>(
+                "resume.get",
+                &ResumeGetParams {
+                    path: path.to_string_lossy().to_string(),
+                },
+            )
+            .ok()
+            .and_then(|result| result.position_ms);
+        let duration = info.as_ref().map(|value| value.duration_ms).unwrap_or(0);
+        if let Some(position) = resume
+            .filter(|position| *position > 1_000 && (duration == 0 || *position < duration - 5_000))
+        {
+            if ui.player.borrow().seek(position).is_ok() {
+                ui.status
+                    .set_text(&format!("Resumed at {}", format_time(position)));
+            }
+        }
+    }
+    if let Err(error) = ui.player.borrow().play() {
+        ui.status.set_text(&format!("Play failed: {error}"));
+        return;
+    }
+    let title = info
+        .as_ref()
+        .and_then(|value| value.title.clone())
+        .unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string()
+        });
+    ui.header_title.set_text(&title);
 }
 
 fn poll(ui: &Rc<Ui>) {
+    handle_mpris_commands(ui);
     let state = ui.player.borrow().state();
+    maybe_save_resume(ui, &state);
     ui.play_button.set_label(if state.state == "playing" {
         "Pause"
     } else {
@@ -767,6 +963,89 @@ fn poll(ui: &Rc<Ui>) {
     if state.state != "playing" && state.state != "paused" && state.uri.is_none() {
         ui.status.set_text("Open a media file to begin");
     }
+    update_mpris_snapshot(ui, &state);
+}
+
+fn handle_mpris_commands(ui: &Rc<Ui>) {
+    let commands: Vec<MprisCommand> = ui.mpris_commands.borrow().try_iter().collect();
+    for command in commands {
+        match command {
+            MprisCommand::Play => {
+                let _ = ui.player.borrow().play();
+            }
+            MprisCommand::Pause => {
+                let _ = ui.player.borrow().pause();
+                save_resume(ui);
+            }
+            MprisCommand::Toggle => {
+                let state = ui.player.borrow().state();
+                if state.state == "playing" {
+                    let _ = ui.player.borrow().pause();
+                    save_resume(ui);
+                } else {
+                    let _ = ui.player.borrow().play();
+                }
+            }
+            MprisCommand::Stop => {
+                save_resume(ui);
+                let _ = ui.player.borrow_mut().stop();
+                ui.header_title.set_text("Nothing playing");
+            }
+            MprisCommand::Next => play_step(ui, 1, true),
+            MprisCommand::Previous => play_step(ui, -1, true),
+            MprisCommand::SeekBy(delta) => {
+                let state = ui.player.borrow().state();
+                let target = if state.duration_ms > 0 {
+                    (state.position_ms + delta).clamp(0, state.duration_ms)
+                } else {
+                    (state.position_ms + delta).max(0)
+                };
+                seek_to(ui, target);
+            }
+            MprisCommand::SeekTo(position) => seek_to(ui, position.max(0)),
+            MprisCommand::SetVolume(volume) => {
+                ui.player.borrow().set_volume(volume);
+                ui.volume.set_value(volume.clamp(0.0, 1.0));
+            }
+        }
+    }
+}
+
+fn update_mpris_snapshot(ui: &Rc<Ui>, state: &PlayerState) {
+    let tags = ui.media_tags.borrow().clone();
+    let title = tags.title.unwrap_or_else(|| {
+        state
+            .uri
+            .as_deref()
+            .and_then(|uri| gst::glib::filename_from_uri(uri).ok())
+            .and_then(|(path, _)| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+            })
+            .unwrap_or_default()
+    });
+    let can_next = {
+        let queue = ui.queue.borrow();
+        ui.queue_index.get() + 1 < queue.len()
+    };
+    let snapshot = MprisSnapshot {
+        state: if state.eos {
+            "stopped".into()
+        } else {
+            state.state.clone()
+        },
+        title,
+        artist: tags.artist,
+        album: tags.album,
+        position_ms: state.position_ms,
+        duration_ms: state.duration_ms,
+        volume: state.volume,
+        can_next,
+        can_previous: ui.queue_index.get() > 0,
+    };
+    if let Ok(mut shared) = ui.mpris_snapshot.lock() {
+        *shared = snapshot;
+    }
 }
 
 fn format_time(ms: i64) -> String {
@@ -774,27 +1053,85 @@ fn format_time(ms: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+fn setting_string(client: &Client, key: &str) -> Option<String> {
+    client
+        .call::<SettingsGetResult>("settings.get", &SettingsGetParams { key: key.into() })
+        .ok()
+        .and_then(|result| result.value)
+}
+
+fn setting_bool(client: &Client, key: &str, default: bool) -> bool {
+    setting_string(client, key)
+        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        .unwrap_or(default)
+}
+
+fn setting_f64(client: &Client, key: &str, default: f64) -> f64 {
+    setting_string(client, key)
+        .and_then(|value| value.parse::<f64>().ok())
+        .unwrap_or(default)
+}
+
+fn set_setting(client: &Client, key: &str, value: impl Into<String>) {
+    let _: Result<OkResult, _> = client.call(
+        "settings.set",
+        &SettingsSetParams {
+            key: key.into(),
+            value: value.into(),
+        },
+    );
+}
+
+fn save_resume(ui: &Rc<Ui>) {
+    if !ui.resume_enabled.get() {
+        return;
+    }
+    let state = ui.player.borrow().state();
+    let Some(uri) = state.uri.as_deref() else {
+        return;
+    };
+    if state.duration_ms <= 0 {
+        return;
+    }
+    let Ok((path, _)) = gst::glib::filename_from_uri(uri) else {
+        return;
+    };
+    let position = state.position_ms.clamp(0, state.duration_ms);
+    let _: Result<OkResult, _> = ui.client.call(
+        "resume.set",
+        &ResumeSetParams {
+            path: path.to_string_lossy().to_string(),
+            position_ms: position,
+            duration_ms: state.duration_ms,
+        },
+    );
+    *ui.last_resume_save.borrow_mut() = Some(Instant::now());
+}
+
+fn maybe_save_resume(ui: &Rc<Ui>, state: &PlayerState) {
+    if !ui.resume_enabled.get() || state.state != "playing" || state.duration_ms <= 0 {
+        return;
+    }
+    let due = ui
+        .last_resume_save
+        .borrow()
+        .map(|saved| saved.elapsed() >= std::time::Duration::from_secs(2))
+        .unwrap_or(true);
+    if due {
+        save_resume(ui);
+    }
+}
+
 fn last_directory(ui: &Rc<Ui>) -> Option<PathBuf> {
-    let result = ui
-        .client
-        .call::<SettingsGetResult>(
-            "settings.get",
-            &SettingsGetParams {
-                key: "last_directory".into(),
-            },
-        )
-        .ok()?;
-    let path = PathBuf::from(result.value?);
+    let path = PathBuf::from(setting_string(&ui.client, "last_directory")?);
     path.is_dir().then_some(path)
 }
 
 fn remember_directory(ui: &Rc<Ui>, path: &Path) {
-    let _ = ui.client.call::<OkResult>(
-        "settings.set",
-        &SettingsSetParams {
-            key: "last_directory".into(),
-            value: path.to_string_lossy().to_string(),
-        },
+    set_setting(
+        &ui.client,
+        "last_directory",
+        path.to_string_lossy().to_string(),
     );
 }
 

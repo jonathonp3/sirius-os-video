@@ -276,6 +276,21 @@ impl Player {
                 .duration()
                 .map(|duration| duration.mseconds() as i64)
                 .unwrap_or(0),
+            title: info
+                .tags()
+                .as_ref()
+                .and_then(|tags| tags.get::<gst::tags::Title>())
+                .map(|value| value.get().to_string()),
+            artist: info
+                .tags()
+                .as_ref()
+                .and_then(|tags| tags.get::<gst::tags::Artist>())
+                .map(|value| value.get().to_string()),
+            album: info
+                .tags()
+                .as_ref()
+                .and_then(|tags| tags.get::<gst::tags::Album>())
+                .map(|value| value.get().to_string()),
             video_codec,
             audio_codec,
             width: video.map(|stream| stream.width() as i32),
@@ -682,6 +697,17 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
         "settings.set" => {
             let params: SettingsSetParams = serde_json::from_value(params.clone())?;
             store.set_setting(&params.key, &params.value)?;
+            serde_json::to_value(OkResult { ok: true })?
+        }
+        "resume.get" => {
+            let params: ResumeGetParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(ResumeGetResult {
+                position_ms: store.resume(&params.path),
+            })?
+        }
+        "resume.set" => {
+            let params: ResumeSetParams = serde_json::from_value(params.clone())?;
+            store.save_resume(&params.path, params.position_ms, params.duration_ms)?;
             serde_json::to_value(OkResult { ok: true })?
         }
         "system.shutdown" => serde_json::to_value(OkResult { ok: true })?,

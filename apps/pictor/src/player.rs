@@ -243,6 +243,21 @@ impl LocalPlayer {
             .collect();
         let result = MediaInfo {
             duration_ms: info.duration().map(|v| v.mseconds() as i64).unwrap_or(0),
+            title: info
+                .tags()
+                .as_ref()
+                .and_then(|tags| tags.get::<gst::tags::Title>())
+                .map(|value| value.get().to_string()),
+            artist: info
+                .tags()
+                .as_ref()
+                .and_then(|tags| tags.get::<gst::tags::Artist>())
+                .map(|value| value.get().to_string()),
+            album: info
+                .tags()
+                .as_ref()
+                .and_then(|tags| tags.get::<gst::tags::Album>())
+                .map(|value| value.get().to_string()),
             video_codec,
             audio_codec,
             width: video.map(|stream| stream.width() as i32),
