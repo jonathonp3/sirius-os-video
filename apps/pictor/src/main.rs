@@ -18,6 +18,12 @@ use player::LocalPlayer;
 struct Ui {
     client: Client,
     window: adw::ApplicationWindow,
+    header_bar: adw::HeaderBar,
+    controls: gtk::Box,
+    tracks: gtk::Box,
+    playlist_panel: gtk::Box,
+    playlist_toggle: gtk::ToggleButton,
+    panels_hidden: Cell<bool>,
     player: RefCell<LocalPlayer>,
     header_title: gtk::Label,
     play_button: gtk::Button,
@@ -109,6 +115,9 @@ fn build_ui(app: &adw::Application) {
     playlist_toggle.set_active(false);
     playlist_toggle.set_tooltip_text(Some("Show or hide the playlist"));
     let fullscreen = gtk::Button::with_label("Fullscreen");
+    fullscreen.set_tooltip_text(Some(
+        "Toggle fullscreen (F11). Press F10 to hide or show panels.",
+    ));
     let about = gtk::Button::with_label("About");
     header_bar.pack_start(&open_files);
     header_bar.pack_start(&library_button);
@@ -231,6 +240,12 @@ fn build_ui(app: &adw::Application) {
     let ui = Rc::new(Ui {
         client,
         window: window.clone(),
+        header_bar: header_bar.clone(),
+        controls,
+        tracks,
+        playlist_panel,
+        playlist_toggle: playlist_toggle.clone(),
+        panels_hidden: Cell::new(false),
         player: RefCell::new(local_player),
         header_title,
         play_button: play_button.clone(),
@@ -262,6 +277,18 @@ fn build_ui(app: &adw::Application) {
     wire_queue(&ui);
     wire_tracks(&ui);
     wire_library(&ui, &library_button);
+    let full_ui = ui.clone();
+    window.connect_fullscreened_notify(move |_| {
+        show_panels(&full_ui, true);
+    });
+    let motion_ui = ui.clone();
+    let motion = gtk::EventControllerMotion::new();
+    motion.connect_motion(move |_, _, _| {
+        if motion_ui.panels_hidden.get() {
+            show_panels(&motion_ui, true);
+        }
+    });
+    window.add_controller(motion);
     wire_devices(&ui);
     let fullscreen_window = window.clone();
     fullscreen.connect_clicked(move |_| {
@@ -282,53 +309,72 @@ fn build_ui(app: &adw::Application) {
     window.fullscreen();
 }
 
+fn show_panels(ui: &Rc<Ui>, visible: bool) {
+    ui.header_bar.set_visible(visible);
+    ui.controls.set_visible(visible);
+    ui.tracks.set_visible(visible);
+    ui.status.set_visible(visible);
+    ui.playlist_panel
+        .set_visible(visible && ui.playlist_toggle.is_active());
+    ui.panels_hidden.set(!visible);
+}
+
 fn wire_shortcuts(ui: &Rc<Ui>) {
     let u = ui.clone();
     let shortcut_window = ui.window.clone();
     let controller = gtk::EventControllerKey::new();
     controller.set_propagation_phase(gtk::PropagationPhase::Capture);
-    controller.connect_key_pressed(move |_, key, _, _| match key {
-        gtk::gdk::Key::space => {
-            let state = u.player.borrow().state();
-            if state.state == "playing" {
-                let _ = u.player.borrow().pause();
-            } else {
-                let _ = u.player.borrow().play();
-            }
-            glib::Propagation::Stop
+    controller.connect_key_pressed(move |_, key, _, _| {
+        if key != gtk::gdk::Key::F10 && u.panels_hidden.get() {
+            show_panels(&u, true);
         }
-        gtk::gdk::Key::Left => {
-            let state = u.player.borrow().state();
-            seek_to(&u, (state.position_ms - 5000).max(0));
-            glib::Propagation::Stop
+        if key == gtk::gdk::Key::F10 {
+            show_panels(&u, u.panels_hidden.get());
+            return glib::Propagation::Stop;
         }
-        gtk::gdk::Key::Right => {
-            let state = u.player.borrow().state();
-            let target = if state.duration_ms > 0 {
-                (state.position_ms + 5000).min(state.duration_ms)
-            } else {
-                state.position_ms + 5000
-            };
-            seek_to(&u, target);
-            glib::Propagation::Stop
-        }
-        gtk::gdk::Key::F11 => {
-            if u.window.is_fullscreen() {
-                u.window.unfullscreen();
-            } else {
-                u.window.fullscreen();
-            }
-            glib::Propagation::Stop
-        }
-        gtk::gdk::Key::Escape => {
-            if u.window.is_fullscreen() {
-                u.window.unfullscreen();
+        match key {
+            gtk::gdk::Key::space => {
+                let state = u.player.borrow().state();
+                if state.state == "playing" {
+                    let _ = u.player.borrow().pause();
+                } else {
+                    let _ = u.player.borrow().play();
+                }
                 glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
             }
+            gtk::gdk::Key::Left => {
+                let state = u.player.borrow().state();
+                seek_to(&u, (state.position_ms - 5000).max(0));
+                glib::Propagation::Stop
+            }
+            gtk::gdk::Key::Right => {
+                let state = u.player.borrow().state();
+                let target = if state.duration_ms > 0 {
+                    (state.position_ms + 5000).min(state.duration_ms)
+                } else {
+                    state.position_ms + 5000
+                };
+                seek_to(&u, target);
+                glib::Propagation::Stop
+            }
+            gtk::gdk::Key::F11 => {
+                if u.window.is_fullscreen() {
+                    u.window.unfullscreen();
+                } else {
+                    u.window.fullscreen();
+                }
+                glib::Propagation::Stop
+            }
+            gtk::gdk::Key::Escape => {
+                if u.window.is_fullscreen() {
+                    u.window.unfullscreen();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+            _ => glib::Propagation::Proceed,
         }
-        _ => glib::Propagation::Proceed,
     });
     shortcut_window.add_controller(controller);
 }
