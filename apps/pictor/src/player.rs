@@ -138,8 +138,12 @@ impl LocalPlayer {
         let current_subtitle = self.playbin.property::<i32>("current-text") as i64;
         if let Some(bus) = self.playbin.bus() {
             while let Some(message) = bus.pop() {
-                if matches!(message.view(), gst::MessageView::Eos(_)) {
-                    self.eos.store(true, Ordering::SeqCst);
+                match message.view() {
+                    gst::MessageView::Eos(_) => self.eos.store(true, Ordering::SeqCst),
+                    gst::MessageView::Error(error) => {
+                        eprintln!("PICTOR_GST_ERROR: {} ({:?})", error.error(), error.debug());
+                    }
+                    _ => {}
                 }
             }
         }

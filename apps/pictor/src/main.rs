@@ -21,11 +21,14 @@ struct Ui {
     player: RefCell<LocalPlayer>,
     header_title: gtk::Label,
     play_button: gtk::Button,
+    header_play: gtk::Button,
     previous: gtk::Button,
     next: gtk::Button,
     queue: RefCell<Vec<PlaylistItem>>,
     queue_index: Cell<usize>,
     eos_handled: Cell<bool>,
+    audio_labels: RefCell<Vec<String>>,
+    subtitle_labels: RefCell<Vec<String>>,
     progress: gtk::Scale,
     time: gtk::Label,
     volume: gtk::Scale,
@@ -95,6 +98,7 @@ fn build_ui(app: &adw::Application) {
     });
 
     let header_bar = adw::HeaderBar::new();
+    let header_play = gtk::Button::with_label("Play");
     let header_title = gtk::Label::new(Some("Nothing playing"));
     header_title.add_css_class("title");
     header_bar.set_title_widget(Some(&header_title));
@@ -109,6 +113,7 @@ fn build_ui(app: &adw::Application) {
     header_bar.pack_start(&open_files);
     header_bar.pack_start(&library_button);
     header_bar.pack_start(&stop);
+    header_bar.pack_start(&header_play);
     header_bar.pack_end(&about);
     header_bar.pack_end(&fullscreen);
     header_bar.pack_end(&playlist_toggle);
@@ -122,7 +127,6 @@ fn build_ui(app: &adw::Application) {
 
     let sink = match gst::ElementFactory::make("gtk4paintablesink")
         .name("pictor-sink")
-        .property("sync", false)
         .build()
     {
         Ok(sink) => sink,
@@ -230,11 +234,14 @@ fn build_ui(app: &adw::Application) {
         player: RefCell::new(local_player),
         header_title,
         play_button: play_button.clone(),
+        header_play: header_play.clone(),
         previous: previous.clone(),
         next: next.clone(),
         queue: RefCell::new(Vec::new()),
         queue_index: Cell::new(0),
         eos_handled: Cell::new(false),
+        audio_labels: RefCell::new(Vec::new()),
+        subtitle_labels: RefCell::new(Vec::new()),
         progress: progress.clone(),
         time,
         volume,
@@ -415,6 +422,15 @@ fn wire_transport(
 ) {
     let u = ui.clone();
     play_button.connect_clicked(move |_| {
+        let state = u.player.borrow().state();
+        if state.state == "playing" {
+            let _ = u.player.borrow().pause();
+        } else {
+            let _ = u.player.borrow().play();
+        }
+    });
+    let u = ui.clone();
+    ui.header_play.connect_clicked(move |_| {
         let state = u.player.borrow().state();
         if state.state == "playing" {
             let _ = u.player.borrow().pause();
@@ -615,6 +631,11 @@ fn poll(ui: &Rc<Ui>) {
     } else {
         "Play"
     });
+    ui.header_play.set_label(if state.state == "playing" {
+        "Pause"
+    } else {
+        "Play"
+    });
     ui.progress.set_range(0.0, state.duration_ms.max(1) as f64);
     if ui.seek_pending.borrow().is_none() && !ui.progress.has_focus() {
         ui.progress.set_value(state.position_ms as f64);
@@ -633,50 +654,44 @@ fn poll(ui: &Rc<Ui>) {
         ui.eos_handled.set(false);
     }
     *ui.inhibit.borrow_mut() = true;
-    let audio_count = ui.audio.model().map(|model| model.n_items()).unwrap_or(0);
-    if ui.audio.selected() as usize != state.current_audio.max(0) as usize
-        || audio_count != state.audio_tracks.len() as u32
-    {
-        let labels: Vec<String> = if state.audio_tracks.is_empty() {
-            vec!["No audio track".into()]
-        } else {
-            state
-                .audio_tracks
-                .iter()
-                .map(|track| track.label.clone())
-                .collect()
-        };
-        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let audio_labels: Vec<String> = if state.audio_tracks.is_empty() {
+        vec!["No audio track".into()]
+    } else {
+        state
+            .audio_tracks
+            .iter()
+            .map(|track| track.label.clone())
+            .collect()
+    };
+    let audio_target = state.current_audio.max(0) as u32;
+    if *ui.audio_labels.borrow() != audio_labels || ui.audio.selected() != audio_target {
+        let refs: Vec<&str> = audio_labels.iter().map(String::as_str).collect();
         let model = gtk::StringList::new(&refs);
         ui.audio.set_model(Some(&model));
         if !state.audio_tracks.is_empty() {
-            ui.audio.set_selected(state.current_audio.max(0) as u32);
+            ui.audio.set_selected(audio_target);
         }
+        *ui.audio_labels.borrow_mut() = audio_labels;
     }
-    let subtitle_count = ui
-        .subtitle
-        .model()
-        .map(|model| model.n_items())
-        .unwrap_or(0);
+    let mut subtitle_labels = vec!["Off".to_string()];
+    subtitle_labels.extend(
+        state
+            .subtitle_tracks
+            .iter()
+            .map(|track| track.label.clone()),
+    );
     let subtitle_target = if state.current_subtitle < 0 {
         0
     } else {
         state.current_subtitle as u32 + 1
     };
-    if ui.subtitle.selected() != subtitle_target
-        || subtitle_count != state.subtitle_tracks.len() as u32 + 1
+    if *ui.subtitle_labels.borrow() != subtitle_labels || ui.subtitle.selected() != subtitle_target
     {
-        let mut labels = vec!["Off".to_string()];
-        labels.extend(
-            state
-                .subtitle_tracks
-                .iter()
-                .map(|track| track.label.clone()),
-        );
-        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let refs: Vec<&str> = subtitle_labels.iter().map(String::as_str).collect();
         let model = gtk::StringList::new(&refs);
         ui.subtitle.set_model(Some(&model));
         ui.subtitle.set_selected(subtitle_target);
+        *ui.subtitle_labels.borrow_mut() = subtitle_labels;
     }
     *ui.inhibit.borrow_mut() = false;
     if state.state != "playing" && state.state != "paused" && state.uri.is_none() {

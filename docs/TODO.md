@@ -14,6 +14,7 @@ Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
 - [ ] Add subtitle delay controls.
 - [ ] Add external subtitle loading.
 - [x] Audio/subtitle labels include language, codec and channel count.
+- [x] Verify local playback clock sync over a long run.
 - [ ] Add chapters/next/previous marker support (TOC is currently dropped at the GDP boundary).
 - [ ] Resume prompt and visible resume indicator.
 
