@@ -1,6 +1,7 @@
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result};
 use gstreamer as gst;
@@ -12,6 +13,124 @@ use sirius_video_protocol::{AudioDevice, MediaInfo, PlayerState, TagEntry, Track
 pub struct Chapter {
     pub title: String,
     pub start_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveDecoder {
+    pub name: String,
+    pub hardware: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DecodeMode {
+    #[default]
+    Auto,
+    PreferHardware,
+    SoftwareOnly,
+}
+
+impl DecodeMode {
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value.unwrap_or("auto").to_ascii_lowercase().as_str() {
+            "hardware" => Self::PreferHardware,
+            "software" => Self::SoftwareOnly,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn setting_value(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::PreferHardware => "hardware",
+            Self::SoftwareOnly => "software",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::PreferHardware => "Prefer hardware",
+            Self::SoftwareOnly => "Software only",
+        }
+    }
+
+    pub fn index(self) -> u32 {
+        match self {
+            Self::Auto => 0,
+            Self::PreferHardware => 1,
+            Self::SoftwareOnly => 2,
+        }
+    }
+
+    pub fn from_index(index: u32) -> Self {
+        match index {
+            1 => Self::PreferHardware,
+            2 => Self::SoftwareOnly,
+            _ => Self::Auto,
+        }
+    }
+}
+
+fn is_hardware_decoder(factory: &gst::ElementFactory) -> bool {
+    let klass = factory.metadata("klass").unwrap_or_default();
+    if !klass.starts_with("Codec/Decoder") {
+        return false;
+    }
+    let plugin = factory
+        .plugin_name()
+        .map(|name| name.to_lowercase())
+        .unwrap_or_default();
+    [
+        "va",
+        "vaapi",
+        "nvdec",
+        "nvcodec",
+        "v4l2",
+        "v4l2codecs",
+        "msdk",
+        "qsv",
+        "amf",
+        "vt",
+        "d3d11",
+        "d3d12",
+        "uvid",
+        "mfx",
+    ]
+    .iter()
+    .any(|name| plugin == *name || plugin.contains(name))
+}
+
+fn hardware_decoder_ranks() -> &'static Mutex<HashMap<String, gst::Rank>> {
+    static RANKS: OnceLock<Mutex<HashMap<String, gst::Rank>>> = OnceLock::new();
+    RANKS.get_or_init(|| {
+        let registry = gst::Registry::get();
+        let mut ranks = HashMap::new();
+        for feature in registry.features(gst::ElementFactory::static_type()) {
+            let Some(factory) = feature.downcast_ref::<gst::ElementFactory>() else {
+                continue;
+            };
+            if is_hardware_decoder(factory) {
+                ranks.insert(feature.name().to_string(), feature.rank());
+            }
+        }
+        Mutex::new(ranks)
+    })
+}
+
+pub fn apply_decode_mode(mode: DecodeMode) {
+    let ranks = hardware_decoder_ranks().lock().unwrap();
+    let registry = gst::Registry::get();
+    for (name, original) in ranks.iter() {
+        let Some(feature) = registry.lookup_feature(name) else {
+            continue;
+        };
+        let rank = match mode {
+            DecodeMode::Auto => *original,
+            DecodeMode::PreferHardware => gst::Rank::from(300),
+            DecodeMode::SoftwareOnly => gst::Rank::NONE,
+        };
+        feature.set_rank(rank);
+    }
 }
 
 pub struct LocalPlayer {
@@ -139,6 +258,70 @@ impl LocalPlayer {
 
     pub fn chapters(&self) -> Vec<Chapter> {
         self.chapters.borrow().clone()
+    }
+
+    pub fn active_decoders(&self) -> Vec<ActiveDecoder> {
+        let Some(bin) = self.playbin.downcast_ref::<gst::Bin>() else {
+            return Vec::new();
+        };
+        let mut decoders: Vec<ActiveDecoder> = bin
+            .iterate_recurse()
+            .into_iter()
+            .filter_map(|element| {
+                let element = element.ok()?;
+                let factory = element.factory()?;
+                let klass = factory.metadata("klass")?;
+                if !klass.starts_with("Codec/Decoder") {
+                    return None;
+                }
+                Some(ActiveDecoder {
+                    name: factory.name().to_string(),
+                    hardware: klass.contains("Hardware"),
+                })
+            })
+            .collect();
+        decoders.sort_by(|a, b| a.name.cmp(&b.name));
+        decoders.dedup_by(|a, b| a.name == b.name);
+        decoders
+    }
+
+    pub fn reload_for_decode_mode(&mut self) -> Result<()> {
+        let Some(uri) = self.uri.clone() else {
+            return Ok(());
+        };
+        let play_state = self.playbin.current_state();
+        let position = self
+            .playbin
+            .query_position::<gst::ClockTime>()
+            .map(|time| time.mseconds() as i64)
+            .unwrap_or(0);
+        let suburi = self.playbin.property::<Option<String>>("suburi");
+        let current_audio = self.playbin.property::<i32>("current-audio");
+        let current_text = self.playbin.property::<i32>("current-text");
+        if let Some(bus) = self.playbin.bus() {
+            while bus.pop().is_some() {}
+        }
+        self.eos.store(false, Ordering::SeqCst);
+        self.playbin.set_state(gst::State::Ready)?;
+        self.playbin.set_state(gst::State::Null)?;
+        self.playbin.set_state(gst::State::Ready)?;
+        self.playbin.set_property("uri", &uri);
+        self.playbin.set_property("suburi", suburi.as_deref());
+        self.playbin.set_state(gst::State::Paused)?;
+        let _ = self.playbin.state(gst::ClockTime::from_seconds(2));
+        if current_audio >= 0 {
+            self.playbin.set_property("current-audio", current_audio);
+        }
+        if current_text >= 0 {
+            self.playbin.set_property("current-text", current_text);
+        }
+        if position > 0 {
+            self.seek_with_rate(position, self.rate)?;
+        }
+        if play_state == gst::State::Playing {
+            self.playbin.set_state(gst::State::Playing)?;
+        }
+        Ok(())
     }
 
     pub fn set_volume(&self, volume: f64) {

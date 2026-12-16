@@ -1,11 +1,12 @@
 # Pictor / Sirius OS Video backlog
 
-Updated 2026-12-16. This is the running list of unfinished work and follow-ups.
+Updated 2026-12-17. This is the running list of unfinished work and follow-ups.
 
 ## Playback
 
 - [x] Verify HEVC/VP9 playback on VP9 and 4K 10-bit x265 via the published AppImage.
-- [ ] Test VA-API hardware decode selection versus software decode; keep a software fallback.
+- [x] Add hardware/software decoder selection with Auto fallback and active-decoder reporting; verified VA-API vs software for H.264 and H.265.
+- [ ] Verify hardware-decode fallback when a hardware decoder fails and across other GPU vendors.
 - [ ] Test audio-only files and audio-only playlists.
 - [x] Debounce drag seeks and reconnect the display stream after seeking.
 - [x] Seek the engine before reconnecting the display so drag-seek does not freeze the daemon.

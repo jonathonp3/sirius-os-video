@@ -48,6 +48,7 @@ Implemented:
 - Command-line file handling and Open With support for file managers
 - In-app update check and restart prompt
 - Tools menu with codec and metadata-tag details for the current file, plus a codec-support view for installed GStreamer decoders
+- Video decoding mode (Auto / Prefer hardware / Software only) with immediate switching and active-decoder reporting in Tools
 - Playlist reorder with Up/Down buttons, multi-remove and search/filter
 - Recently played list, folder refresh, delete confirmation and a visible queue indicator
 - Playback speed, subtitle delay and external subtitle loading
@@ -55,7 +56,7 @@ Implemented:
 
 Still to do:
 
-- Hardware decode selection/fallback and codec-matrix verification
+- Hardware decode verification across GPU vendors and codec-matrix coverage
 - Audio-only playback verification and long-playback/seek-near-end coverage
 - Seek preview/grace and long seek sequences
 - GNOME default-player verification and clean-machine packaging checks
@@ -66,16 +67,16 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.6.3.AppImage
-Pictor-0.6.3.AppImage.zsync
-Pictor-0.6.3.AppImage.sha256
+Pictor-0.7.0.AppImage
+Pictor-0.7.0.AppImage.zsync
+Pictor-0.7.0.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.6.3.AppImage
-./Pictor-0.6.3.AppImage
+chmod +x Pictor-0.7.0.AppImage
+./Pictor-0.7.0.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.

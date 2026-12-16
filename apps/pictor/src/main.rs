@@ -20,7 +20,7 @@ thread_local! {
 }
 
 mod player;
-use player::{Chapter, LocalPlayer};
+use player::{ActiveDecoder, Chapter, DecodeMode, LocalPlayer, apply_decode_mode};
 mod mpris;
 use mpris::{Command as MprisCommand, MprisSnapshot};
 mod settings;
@@ -95,6 +95,7 @@ struct Ui {
     remember_window: Rc<Cell<bool>>,
     resume_enabled: Rc<Cell<bool>>,
     close_to_tray: Rc<Cell<bool>>,
+    decode_mode: Rc<Cell<DecodeMode>>,
     tray_ready: bool,
     mpris_snapshot: Arc<Mutex<MprisSnapshot>>,
     mpris_commands: RefCell<Receiver<MprisCommand>>,
@@ -165,6 +166,8 @@ fn build_ui(app: &adw::Application) {
     let resume_enabled = setting_bool(&client, "resume_enabled", true);
     let remember_window = setting_bool(&client, "remember_window", true);
     let close_to_tray = setting_bool(&client, "close_to_tray", false);
+    let decode_mode = DecodeMode::from_setting(setting_string(&client, "decode_mode").as_deref());
+    apply_decode_mode(decode_mode);
     let playback_rate = setting_f64(&client, "playback_rate", 1.0);
     let subtitle_delay_ms = setting_f64(&client, "subtitle_delay_ms", 0.0).round() as i64;
     let remember_window_flag = Rc::new(Cell::new(remember_window));
@@ -444,6 +447,7 @@ fn build_ui(app: &adw::Application) {
         remember_window: remember_window_flag,
         resume_enabled: Rc::new(Cell::new(resume_enabled)),
         close_to_tray: Rc::new(Cell::new(close_to_tray)),
+        decode_mode: Rc::new(Cell::new(decode_mode)),
         tray_ready,
         mpris_snapshot,
         mpris_commands: RefCell::new(mpris_commands),
@@ -839,6 +843,21 @@ fn show_media_details(ui: &Rc<Ui>) {
                 .unwrap_or_else(|| "—".into()),
         );
         row += 1;
+        detail_row(
+            &codec_grid,
+            row,
+            "Decode mode",
+            ui.decode_mode.get().label().to_string(),
+        );
+        row += 1;
+        let active_decoders = ui.player.borrow().active_decoders();
+        detail_row(
+            &codec_grid,
+            row,
+            "Active decoder",
+            format_active_decoders(&active_decoders),
+        );
+        row += 1;
         let audio_tracks = if info.audio_tracks.is_empty() {
             "—".into()
         } else {
@@ -1002,6 +1021,23 @@ fn codec_support_grid(rows: &[(&str, &[&str])]) -> gtk::Grid {
         detail_row(&grid, row as i32, label, status);
     }
     grid
+}
+
+fn format_active_decoders(decoders: &[ActiveDecoder]) -> String {
+    if decoders.is_empty() {
+        return "—".into();
+    }
+    decoders
+        .iter()
+        .map(|decoder| {
+            if decoder.hardware {
+                format!("{} (hardware)", decoder.name)
+            } else {
+                decoder.name.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn tool_section(title: &str) -> gtk::Label {

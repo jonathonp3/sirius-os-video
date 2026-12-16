@@ -98,6 +98,35 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
         });
     }
 
+    let decode_label = gtk::Label::new(Some("Video decoding"));
+    decode_label.set_xalign(0.0);
+    let decode = gtk::DropDown::from_strings(&["Auto", "Prefer hardware", "Software only"]);
+    decode.set_selected(ui.decode_mode.get().index());
+    content.append(&decode_label);
+    content.append(&decode);
+    let decode_note = gtk::Label::new(Some(
+        "Auto lets GStreamer choose its preferred decoder and fall back to software when needed. Prefer hardware raises hardware decoders; Software only forces CPU decoding. Switching reopens the current file at the same position.",
+    ));
+    decode_note.set_xalign(0.0);
+    decode_note.set_wrap(true);
+    decode_note.add_css_class("dim-label");
+    content.append(&decode_note);
+    {
+        let u = ui.clone();
+        decode.connect_selected_notify(move |drop| {
+            let mode = DecodeMode::from_index(drop.selected());
+            if mode == u.decode_mode.get() {
+                return;
+            }
+            u.decode_mode.set(mode);
+            set_setting(&u.client, "decode_mode", mode.setting_value());
+            apply_decode_mode(mode);
+            if let Err(error) = u.player.borrow_mut().reload_for_decode_mode() {
+                eprintln!("PICTOR_DECODE_RELOAD_ERROR: {error}");
+            }
+        });
+    }
+
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     content.append(&section("WINDOW"));
     let remember = gtk::Switch::new();
