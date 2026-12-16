@@ -958,14 +958,14 @@ fn show_codec_support(parent: &adw::ApplicationWindow) {
     ]));
     content.append(&tool_section("AUDIO DECODERS"));
     content.append(&codec_support_grid(&[
-        ("AAC", &["avdec_aac", "faad"]),
+        ("AAC", &["avdec_aac", "faad", "fdkaacdec"]),
         ("MP3", &["mpg123audiodec", "avdec_mp3"]),
         ("Opus", &["opusdec"]),
         ("Vorbis", &["vorbisdec"]),
         ("FLAC", &["flacdec"]),
         ("AC-3", &["a52dec", "avdec_ac3"]),
         ("E-AC-3", &["avdec_eac3"]),
-        ("DTS", &["avdec_dts"]),
+        ("DTS", &["avdec_dca"]),
         ("ALAC", &["avdec_alac"]),
     ]));
     content.append(&tool_section("CONTAINER DEMUXERS"));

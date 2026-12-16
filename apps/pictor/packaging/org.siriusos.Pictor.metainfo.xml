@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.6.3" date="2026-12-17">
+      <description><p>Correct codec support detection for H.265/HEVC (avdec_h265 and vah265dec) and other installed decoder names.</p></description>
+    </release>
     <release version="0.6.2" date="2026-12-17">
       <description><p>Add a Tools menu with a Codecs &amp; tags view for the current file (container, stream codecs, bitrates, chapters and all metadata tags) and a Codec support view for installed GStreamer decoders. Fix AAC being reported as MP3 in MP4 files.</p></description>
     </release>
