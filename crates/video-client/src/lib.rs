@@ -31,9 +31,11 @@ impl std::fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
+type PendingRequests = Arc<Mutex<HashMap<i64, mpsc::Sender<Result<Value, ClientError>>>>>;
+
 struct Inner {
     writer: Mutex<UnixStream>,
-    pending: Arc<Mutex<HashMap<i64, mpsc::Sender<Result<Value, ClientError>>>>>,
+    pending: PendingRequests,
     next_id: AtomicI64,
     closed: AtomicBool,
 }

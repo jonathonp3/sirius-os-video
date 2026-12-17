@@ -51,7 +51,7 @@ impl Tray for AppTray {
                     pixel = [255, 118, 167, 167];
                 }
                 // Play triangle centered in the badge.
-                if (dx >= -4 && dx <= 5) && dy.abs() <= dx + 5 {
+                if (-4..=5).contains(&dx) && dy.abs() <= dx + 5 {
                     pixel = [255, 15, 30, 32];
                 }
                 let index = (y * size + x) * 4;

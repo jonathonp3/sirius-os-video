@@ -374,6 +374,7 @@ fn codec_name(caps: Option<gst::Caps>) -> Option<String> {
         "video/x-av1" => "AV1".into(),
         "video/x-mpeg2" => "MPEG-2".into(),
         "audio/x-aac" => "AAC".into(),
+        "audio/x-alac" => "ALAC".into(),
         "audio/mpeg" if structure.get::<i32>("mpegversion").ok() == Some(4) => "AAC".into(),
         "audio/mpeg" | "audio/x-mp3" => "MP3".into(),
         "audio/x-ac3" => "AC-3".into(),
@@ -585,11 +586,11 @@ fn handle_client(stream: UnixStream, server: Arc<Server>) -> Result<()> {
 
 fn save_resume(player: &Player, store: &Store) {
     let state = player.state();
-    if let (Some(path), duration) = (player.path(), state.duration_ms) {
-        if duration > 0 {
-            let position = state.position_ms.clamp(0, duration);
-            let _ = store.save_resume(&path, position, duration);
-        }
+    if let (Some(path), duration) = (player.path(), state.duration_ms)
+        && duration > 0
+    {
+        let position = state.position_ms.clamp(0, duration);
+        let _ = store.save_resume(&path, position, duration);
     }
 }
 
@@ -606,12 +607,12 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
         "player.open" => {
             let params: OpenParams = serde_json::from_value(params.clone())?;
             player.open(&params.uri)?;
-            if let Some(path) = player.path() {
-                if let Some(position) = store.resume(&path) {
-                    let duration = player.state().duration_ms;
-                    if position > 1000 && (duration == 0 || position < duration - 5000) {
-                        let _ = player.seek(position);
-                    }
+            if let Some(path) = player.path()
+                && let Some(position) = store.resume(&path)
+            {
+                let duration = player.state().duration_ms;
+                if position > 1000 && (duration == 0 || position < duration - 5000) {
+                    let _ = player.seek(position);
                 }
             }
             serde_json::to_value(OkResult { ok: true })?

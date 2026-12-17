@@ -9,6 +9,7 @@ Updated 2026-12-17. This is the running list of unfinished work and follow-ups.
 - [x] Add runtime hardware-decoder failure fallback; verified with a controlled hardware-source error.
 - [ ] Verify hardware decode across other GPU vendors.
 - [x] Test audio-only files and audio-only playlists.
+- [x] Add Apple Lossless (ALAC) audio playback support.
 - [x] Debounce drag seeks and reconnect the display stream after seeking.
 - [x] Seek the engine before reconnecting the display so drag-seek does not freeze the daemon.
 - [x] Add seek preview/grace handling for the target time and chapter while scrubbing.

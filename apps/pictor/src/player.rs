@@ -645,19 +645,19 @@ impl LocalPlayer {
 fn collect_chapters(entries: &[gst::TocEntry], wanted: gst::TocEntryType) -> Vec<Chapter> {
     let mut chapters = Vec::new();
     for entry in entries {
-        if entry.entry_type() == wanted {
-            if let Some((start, _stop)) = entry.start_stop_times() {
-                let title = entry
-                    .tags()
-                    .and_then(|tags| tags.get::<gst::tags::Title>())
-                    .map(|value| value.get().to_string())
-                    .filter(|title| !title.trim().is_empty())
-                    .unwrap_or_else(|| entry.uid().to_string());
-                chapters.push(Chapter {
-                    title,
-                    start_ms: (start / 1_000_000).max(0),
-                });
-            }
+        if entry.entry_type() == wanted
+            && let Some((start, _stop)) = entry.start_stop_times()
+        {
+            let title = entry
+                .tags()
+                .and_then(|tags| tags.get::<gst::tags::Title>())
+                .map(|value| value.get().to_string())
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or_else(|| entry.uid().to_string());
+            chapters.push(Chapter {
+                title,
+                start_ms: (start / 1_000_000).max(0),
+            });
         }
         chapters.extend(collect_chapters(&entry.sub_entries(), wanted));
     }
@@ -705,6 +705,7 @@ fn codec_name(caps: Option<gst::Caps>) -> Option<String> {
         "video/x-av1" => "AV1".into(),
         "video/x-mpeg2" => "MPEG-2".into(),
         "audio/x-aac" => "AAC".into(),
+        "audio/x-alac" => "ALAC".into(),
         "audio/mpeg" if structure.get::<i32>("mpegversion").ok() == Some(4) => "AAC".into(),
         "audio/mpeg" | "audio/x-mp3" => "MP3".into(),
         "audio/x-ac3" => "AC-3".into(),

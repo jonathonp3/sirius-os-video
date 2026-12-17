@@ -368,8 +368,21 @@ pub fn is_media(path: &Path) -> bool {
             | "flac"
             | "m4a"
             | "aac"
+            | "alac"
             | "ogg"
             | "opus"
             | "wav"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_apple_lossless_audio() {
+        assert!(is_media(Path::new("track.alac")));
+        assert!(is_media(Path::new("track.m4a")));
+        assert!(!is_media(Path::new("notes.txt")));
+    }
 }

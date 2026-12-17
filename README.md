@@ -24,6 +24,7 @@ Implemented:
 - Open local media files and folders
 - Play, pause, stop, seek, volume
 - Audio and subtitle stream selection
+- Apple Lossless (ALAC) audio playback and codec reporting
 - Audio-device picker
 - Media information: video/audio codec, resolution, duration, bitrate
 - GTK Pictor window with embedded `gtk4paintablesink` video surface
@@ -69,16 +70,16 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.2.AppImage
-Pictor-0.8.2.AppImage.zsync
-Pictor-0.8.2.AppImage.sha256
+Pictor-0.8.3.AppImage
+Pictor-0.8.3.AppImage.zsync
+Pictor-0.8.3.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.2.AppImage
-./Pictor-0.8.2.AppImage
+chmod +x Pictor-0.8.3.AppImage
+./Pictor-0.8.3.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.

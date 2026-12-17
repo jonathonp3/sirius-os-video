@@ -16,7 +16,7 @@ use sirius_video_client::Client;
 use sirius_video_protocol::*;
 
 thread_local! {
-    static CURRENT_UI: RefCell<Option<Rc<Ui>>> = RefCell::new(None);
+    static CURRENT_UI: RefCell<Option<Rc<Ui>>> = const { RefCell::new(None) };
 }
 
 mod player;
@@ -118,10 +118,8 @@ fn main() -> glib::ExitCode {
     app.connect_open(open_files);
     let code = app.run();
     let owns_ui = CURRENT_UI.with(|slot| slot.borrow().is_some());
-    if owns_ui {
-        if let Ok(client) = Client::connect_default() {
-            let _: Result<OkResult, _> = client.call("system.shutdown", &EmptyParams {});
-        }
+    if owns_ui && let Ok(client) = Client::connect_default() {
+        let _: Result<OkResult, _> = client.call("system.shutdown", &EmptyParams {});
     }
     code
 }
@@ -656,10 +654,9 @@ fn wire_open(ui: &Rc<Ui>, open_files: &gtk::Button) {
                     if let Some(file) = model
                         .item(index)
                         .and_then(|item| item.downcast::<gtk::gio::File>().ok())
+                        && let Some(path) = file.path()
                     {
-                        if let Some(path) = file.path() {
-                            paths.push(path);
-                        }
+                        paths.push(path);
                     }
                 }
                 open_paths(&ui, &paths);
@@ -1121,6 +1118,7 @@ fn display_codec(codec: &str) -> String {
         "video/x-mpeg2" | "video/mpeg" => "MPEG-2".into(),
         "video/x-mpeg4" | "video/x-msmpeg4" => "MPEG-4".into(),
         "audio/x-aac" => "AAC".into(),
+        "audio/x-alac" => "ALAC".into(),
         "audio/mpeg" | "audio/x-mp3" => "MP3".into(),
         "audio/x-opus" => "Opus".into(),
         "audio/x-vorbis" => "Vorbis".into(),
@@ -1555,11 +1553,10 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
         let duration = info.as_ref().map(|value| value.duration_ms).unwrap_or(0);
         if let Some(position) = resume
             .filter(|position| *position > 1_000 && (duration == 0 || *position < duration - 5_000))
+            && ui.player.borrow().seek(position).is_ok()
         {
-            if ui.player.borrow().seek(position).is_ok() {
-                ui.status
-                    .set_text(&format!("Resumed at {}", format_time(position)));
-            }
+            ui.status
+                .set_text(&format!("Resumed at {}", format_time(position)));
         }
     }
     if let Err(error) = ui.player.borrow().play() {
@@ -2445,10 +2442,10 @@ fn library_item_row(
                 .iter()
                 .filter_map(|path| state_right.borrow().entry_ids.get(path).copied())
                 .collect();
-            if entry_ids.is_empty() {
-                if let Some(entry_id) = playlist_entry {
-                    entry_ids.push(entry_id);
-                }
+            if entry_ids.is_empty()
+                && let Some(entry_id) = playlist_entry
+            {
+                entry_ids.push(entry_id);
             }
             if entry_ids.is_empty() {
                 return;
