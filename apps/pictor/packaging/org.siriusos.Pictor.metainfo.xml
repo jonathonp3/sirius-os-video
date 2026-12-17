@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.2" date="2026-12-17">
+      <description><p>Add automatic software fallback when a hardware decoder reports a runtime error. Validate long seek and near-end behavior, audio-only playback, and the codec/container matrix including 4K H.264, H.265, VP9 and AV1.</p></description>
+    </release>
     <release version="0.8.1" date="2026-12-17">
       <description><p>Fix a regression where launching a file into an already-running Pictor shut down the shared engine.</p></description>
     </release>

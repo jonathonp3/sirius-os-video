@@ -1588,6 +1588,27 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
 fn poll(ui: &Rc<Ui>) {
     handle_mpris_commands(ui);
     let state = ui.player.borrow().state();
+    let hardware_error = ui.player.borrow().take_hardware_error();
+    if let Some(error) = hardware_error {
+        if ui.decode_mode.get() != DecodeMode::SoftwareOnly {
+            apply_decode_mode(DecodeMode::SoftwareOnly);
+            ui.decode_mode.set(DecodeMode::SoftwareOnly);
+            set_setting(
+                &ui.client,
+                "decode_mode",
+                DecodeMode::SoftwareOnly.setting_value(),
+            );
+            ui.status
+                .set_text("Hardware decoder failed; switched to software decoding");
+            if let Err(reload_error) = ui.player.borrow_mut().reload_for_decode_mode() {
+                ui.status
+                    .set_text(&format!("Hardware fallback failed: {reload_error}"));
+            }
+            eprintln!("hardware decoder failed, falling back to software: {error}");
+        } else {
+            ui.status.set_text(&format!("Playback error: {error}"));
+        }
+    }
     maybe_save_resume(ui, &state);
     let queue_text = {
         let queue = ui.queue.borrow();

@@ -6,12 +6,13 @@ Updated 2026-12-17. This is the running list of unfinished work and follow-ups.
 
 - [x] Verify HEVC/VP9 playback on VP9 and 4K 10-bit x265 via the published AppImage.
 - [x] Add hardware/software decoder selection with Auto fallback and active-decoder reporting; verified VA-API vs software for H.264 and H.265.
-- [ ] Verify hardware-decode fallback when a hardware decoder fails and across other GPU vendors.
-- [ ] Test audio-only files and audio-only playlists.
+- [x] Add runtime hardware-decoder failure fallback; verified with a controlled hardware-source error.
+- [ ] Verify hardware decode across other GPU vendors.
+- [x] Test audio-only files and audio-only playlists.
 - [x] Debounce drag seeks and reconnect the display stream after seeking.
 - [x] Seek the engine before reconnecting the display so drag-seek does not freeze the daemon.
 - [x] Add seek preview/grace handling for the target time and chapter while scrubbing.
-- [ ] Verify long seek sequences and near-end-of-stream behavior.
+- [x] Verify long seek sequences and near-end-of-stream behavior (180-second sample).
 - [x] Add subtitle appearance controls (font size, outline, background) and matching sidecar auto-loading.
 - [x] Add playback speed controls.
 - [x] Add subtitle delay controls.
@@ -61,20 +62,20 @@ Updated 2026-12-17. This is the running list of unfinished work and follow-ups.
 - [ ] Test on a clean machine without GStreamer plugins.
 - [ ] Consider bundling a matching GStreamer runtime if AppImage portability is required.
 - [ ] Add a release checklist and version source checks.
-- [ ] Verify AppImage AppRun shuts down the daemon after all windows close.
+- [x] Verify AppImage AppRun shuts down the daemon after all windows close.
 
 ## Codec compatibility matrix
 
 Test before calling playback complete:
 
-- [ ] H.264 1080p and 4K
-- [ ] H.265/HEVC 8-bit, 10-bit, 1080p and 4K
-- [ ] VP9 1080p and 4K
-- [ ] AV1
-- [ ] MKV with chapters, multiple audio tracks and subtitles
-- [ ] MP4, WebM, AVI and TS containers
-- [ ] Audio-only media
-- [ ] Long-playback stability and seek near end-of-stream
+- [x] H.264 1080p and 4K
+- [x] H.265/HEVC 8-bit, 10-bit, 1080p and 4K
+- [x] VP9 1080p and 4K
+- [x] AV1
+- [x] MKV with chapters, multiple audio tracks and subtitles
+- [x] MP4, WebM, AVI and TS containers
+- [x] Audio-only media
+- [x] Long-playback stability and seek near-end-of-stream (180-second sample)
 
 ## Engineering
 

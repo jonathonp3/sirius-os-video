@@ -159,6 +159,7 @@ pub struct LocalPlayer {
     rate: f64,
     chapters: RefCell<Vec<Chapter>>,
     subtitle_style: RefCell<SubtitleStyle>,
+    hardware_error: RefCell<Option<String>>,
 }
 
 impl LocalPlayer {
@@ -178,6 +179,7 @@ impl LocalPlayer {
             rate: 1.0,
             chapters: RefCell::new(Vec::new()),
             subtitle_style: RefCell::new(SubtitleStyle::default()),
+            hardware_error: RefCell::new(None),
         })
     }
 
@@ -271,6 +273,10 @@ impl LocalPlayer {
     pub fn set_subtitle_style(&mut self, style: SubtitleStyle) {
         *self.subtitle_style.borrow_mut() = style;
         self.apply_subtitle_style();
+    }
+
+    pub fn take_hardware_error(&self) -> Option<String> {
+        self.hardware_error.borrow_mut().take()
     }
 
     fn subtitle_renderer(&self) -> Option<gst::Element> {
@@ -460,6 +466,20 @@ impl LocalPlayer {
                         *self.chapters.borrow_mut() = chapters;
                     }
                     gst::MessageView::Error(error) => {
+                        let hardware = message
+                            .src()
+                            .and_then(|source| source.downcast_ref::<gst::Element>())
+                            .and_then(|element| element.factory())
+                            .map(|factory| {
+                                factory
+                                    .metadata("klass")
+                                    .map(|klass| klass.contains("Hardware"))
+                                    .unwrap_or(false)
+                            })
+                            .unwrap_or(false);
+                        if hardware {
+                            *self.hardware_error.borrow_mut() = Some(error.error().to_string());
+                        }
                         eprintln!("PICTOR_GST_ERROR: {} ({:?})", error.error(), error.debug());
                     }
                     _ => {}
