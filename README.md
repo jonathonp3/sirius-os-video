@@ -53,6 +53,8 @@ Implemented:
 - Video decoding mode (Auto / Prefer hardware / Software only) with immediate switching, active-decoder reporting in Tools and automatic runtime fallback to software on a hardware-decoder error
 - Playlist reorder with Up/Down buttons, multi-remove and search/filter
 - Recently played list, folder refresh, delete confirmation and a visible queue indicator
+- Audio, subtitle, output, speed and load-subtitle controls grouped in a
+  header Playback menu
 - Playback speed, subtitle delay and external subtitle loading
 - Auto-load matching sidecar subtitles, with font-size, outline and background controls
 - Seek preview shows the target time and chapter while scrubbing
@@ -71,16 +73,16 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.4.AppImage
-Pictor-0.8.4.AppImage.zsync
-Pictor-0.8.4.AppImage.sha256
+Pictor-0.8.5.AppImage
+Pictor-0.8.5.AppImage.zsync
+Pictor-0.8.5.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.4.AppImage
-./Pictor-0.8.4.AppImage
+chmod +x Pictor-0.8.5.AppImage
+./Pictor-0.8.5.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.

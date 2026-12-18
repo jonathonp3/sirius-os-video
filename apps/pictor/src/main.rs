@@ -272,11 +272,15 @@ fn build_ui(app: &adw::Application) {
     tools.set_icon_name("open-menu-symbolic");
     tools.set_tooltip_text(Some("Tools and settings"));
     tools.set_popover(Some(&tools_popover));
+    let playback_menu = gtk::MenuButton::new();
+    playback_menu.set_icon_name("media-view-subtitles-symbolic");
+    playback_menu.set_tooltip_text(Some("Audio, subtitles, output and speed"));
     header_bar.pack_start(&open_files);
     header_bar.pack_start(&library_button);
     header_bar.pack_start(&stop);
     header_bar.pack_start(&header_play);
     header_bar.pack_end(&tools);
+    header_bar.pack_end(&playback_menu);
     header_bar.pack_end(&fullscreen);
     header_bar.pack_end(&playlist_toggle);
     header_bar.pack_end(&hide_panels);
@@ -341,13 +345,7 @@ fn build_ui(app: &adw::Application) {
     let tracks = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let audio = gtk::DropDown::from_strings(&["Audio"]);
     let subtitle = gtk::DropDown::from_strings(&["Off"]);
-    tracks.append(&gtk::Label::new(Some("Audio")));
-    tracks.append(&audio);
-    tracks.append(&gtk::Label::new(Some("Subtitles")));
-    tracks.append(&subtitle);
     let device = gtk::DropDown::from_strings(&["System default"]);
-    tracks.append(&gtk::Label::new(Some("Output")));
-    tracks.append(&device);
     let info = gtk::Label::new(Some("No media loaded"));
     info.set_xalign(0.0);
     info.set_wrap(true);
@@ -371,15 +369,51 @@ fn build_ui(app: &adw::Application) {
     chapter_prev.set_tooltip_text(Some("Previous chapter"));
     let chapter_next = gtk::Button::from_icon_name("media-skip-forward-symbolic");
     chapter_next.set_tooltip_text(Some("Next chapter"));
-    extras.append(&gtk::Label::new(Some("Speed")));
-    extras.append(&speed);
     extras.append(&gtk::Label::new(Some("Subtitle delay (ms)")));
     extras.append(&subtitle_delay);
-    extras.append(&load_subtitle);
     extras.append(&gtk::Label::new(Some("Chapter")));
     extras.append(&chapter_prev);
     extras.append(&chapter);
     extras.append(&chapter_next);
+
+    let playback_menu_content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    playback_menu_content.set_margin_top(10);
+    playback_menu_content.set_margin_bottom(10);
+    playback_menu_content.set_margin_start(10);
+    playback_menu_content.set_margin_end(10);
+    playback_menu_content.set_size_request(320, -1);
+    let playback_heading = gtk::Label::new(Some("Playback"));
+    playback_heading.set_xalign(0.0);
+    playback_heading.add_css_class("heading");
+    playback_menu_content.append(&playback_heading);
+    let playback_grid = gtk::Grid::new();
+    playback_grid.set_row_spacing(8);
+    playback_grid.set_column_spacing(12);
+    playback_grid.set_hexpand(true);
+    let menu_label = |text: &str| {
+        let label = gtk::Label::new(Some(text));
+        label.set_xalign(0.0);
+        label.add_css_class("dim-label");
+        label
+    };
+    playback_grid.attach(&menu_label("Audio"), 0, 0, 1, 1);
+    playback_grid.attach(&audio, 1, 0, 1, 1);
+    playback_grid.attach(&menu_label("Subtitles"), 0, 1, 1, 1);
+    playback_grid.attach(&subtitle, 1, 1, 1, 1);
+    playback_grid.attach(&menu_label("Output"), 0, 2, 1, 1);
+    playback_grid.attach(&device, 1, 2, 1, 1);
+    playback_grid.attach(&menu_label("Speed"), 0, 3, 1, 1);
+    playback_grid.attach(&speed, 1, 3, 1, 1);
+    load_subtitle.set_hexpand(true);
+    playback_grid.attach(&load_subtitle, 0, 4, 2, 1);
+    for dropdown in [&audio, &subtitle, &device, &speed] {
+        dropdown.set_hexpand(true);
+        dropdown.set_halign(gtk::Align::Fill);
+    }
+    playback_menu_content.append(&playback_grid);
+    let playback_popover = gtk::Popover::new();
+    playback_popover.set_child(Some(&playback_menu_content));
+    playback_menu.set_popover(Some(&playback_popover));
 
     let playlist = gtk::ListBox::new();
     playlist.set_selection_mode(gtk::SelectionMode::None);
