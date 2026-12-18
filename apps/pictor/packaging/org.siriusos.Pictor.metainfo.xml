@@ -18,6 +18,15 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.7" date="2026-12-19">
+      <description><p>Adds Fedora Workstation and Silverblue codec installation help, with copyable RPM Fusion and package commands, to the Codec support view.</p></description>
+    </release>
+    <release version="0.8.6" date="2026-12-19">
+      <description><p>Moves subtitle delay and chapter controls into the header Playback menu and removes the empty lower extras row.</p></description>
+    </release>
+    <release version="0.8.5" date="2026-12-19">
+      <description><p>Adds a header Playback menu for audio, subtitle, output, speed, and external subtitle controls.</p></description>
+    </release>
     <release version="0.8.4" date="2026-12-18">
       <description><p>Allows the whole Pictor window to shrink much further by using compact header icons, ellipsized titles, and horizontally scrollable control rows. The minimum window size is now 482×320 instead of being constrained by toolbar width.</p></description>
     </release>

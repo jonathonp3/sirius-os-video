@@ -36,6 +36,9 @@ const SPEED_RATES: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const SPEED_LABELS: [&str; 6] = ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"];
 const MIN_WINDOW_WIDTH: i32 = 480;
 const MIN_WINDOW_HEIGHT: i32 = 320;
+const RPM_FUSION_FREE_RELEASE: &str =
+    "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm";
+const FEDORA_CODEC_PACKAGES: &str = "gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-gtk4 gstreamer1-plugin-libav gstreamer1-plugin-dav1d gstreamer1-plugin-openh264 gstreamer1-plugins-ugly gstreamer1-vaapi";
 
 fn speed_index(rate: f64) -> u32 {
     SPEED_RATES
@@ -1073,12 +1076,84 @@ fn show_codec_support(parent: &adw::ApplicationWindow) {
         ("Ogg", &["oggdemux"]),
         ("FLV", &["flvdemux"]),
     ]));
+    content.append(&tool_section("INSTALL HELP"));
+    let help = codec_install_help();
+    let help_platform = gtk::Label::new(Some(&help.platform));
+    help_platform.set_xalign(0.0);
+    help_platform.add_css_class("dim-label");
+    content.append(&help_platform);
+    codec_command_row(
+        &content,
+        "Enable RPM Fusion Free (if needed)",
+        &help.repository_command,
+    );
+    codec_command_row(&content, "Install codecs", &help.install_command);
+    let help_note = gtk::Label::new(Some(help.note));
+    help_note.set_xalign(0.0);
+    help_note.set_wrap(true);
+    help_note.add_css_class("dim-label");
+    content.append(&help_note);
     let scroll = gtk::ScrolledWindow::new();
     scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroll.set_vexpand(true);
     scroll.set_child(Some(&content));
     window.set_child(Some(&scroll));
     window.present();
+}
+
+struct CodecInstallHelp {
+    platform: String,
+    repository_command: String,
+    install_command: String,
+    note: &'static str,
+}
+
+fn codec_install_help() -> CodecInstallHelp {
+    if Path::new("/run/ostree-booted").exists() {
+        CodecInstallHelp {
+            platform: "Fedora Silverblue / Fedora Atomic".into(),
+            repository_command: format!("sudo rpm-ostree install {RPM_FUSION_FREE_RELEASE}"),
+            install_command: format!("sudo rpm-ostree install {FEDORA_CODEC_PACKAGES}"),
+            note: "Reboot after enabling RPM Fusion if it is not already enabled. Reboot after installing codecs.",
+        }
+    } else {
+        CodecInstallHelp {
+            platform: "Fedora Workstation".into(),
+            repository_command: format!("sudo dnf install {RPM_FUSION_FREE_RELEASE}"),
+            install_command: format!("sudo dnf install {FEDORA_CODEC_PACKAGES}"),
+            note: "Enable RPM Fusion Free first if it is not already enabled, then restart Pictor after installing codecs.",
+        }
+    }
+}
+
+fn codec_command_row(parent: &gtk::Box, title: &str, command: &str) {
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let title_label = gtk::Label::new(Some(title));
+    title_label.set_xalign(0.0);
+    title_label.add_css_class("dim-label");
+    let command_label = gtk::Label::new(Some(command));
+    command_label.set_xalign(0.0);
+    command_label.set_wrap(true);
+    command_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    command_label.set_selectable(true);
+    command_label.add_css_class("monospace");
+    let copy_button = gtk::Button::with_label("Copy command");
+    copy_button.set_halign(gtk::Align::Start);
+    let command_for_copy = command.to_string();
+    copy_button.connect_clicked(move |button| {
+        if let Some(display) = gtk::gdk::Display::default() {
+            display.clipboard().set_text(&command_for_copy);
+        }
+        button.set_label("Copied");
+        let reset_button = button.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+            reset_button.set_label("Copy command");
+        });
+    });
+    row.append(&title_label);
+    row.append(&command_label);
+    row.append(&copy_button);
+    parent.append(&row);
 }
 
 fn codec_support_grid(rows: &[(&str, &[&str])]) -> gtk::Grid {

@@ -49,7 +49,7 @@ Implemented:
 - MPRIS media keys and now-playing metadata
 - Command-line file handling and Open With support for file managers
 - In-app update check and restart prompt
-- Tools menu with codec and metadata-tag details for the current file, plus a codec-support view for installed GStreamer decoders
+- Tools menu with codec and metadata-tag details for the current file, plus a codec-support view for installed GStreamer decoders with Fedora Workstation and Silverblue install help
 - Video decoding mode (Auto / Prefer hardware / Software only) with immediate switching, active-decoder reporting in Tools and automatic runtime fallback to software on a hardware-decoder error
 - Playlist reorder with Up/Down buttons, multi-remove and search/filter
 - Recently played list, folder refresh, delete confirmation and a visible queue indicator
@@ -72,19 +72,64 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.6.AppImage
-Pictor-0.8.6.AppImage.zsync
-Pictor-0.8.6.AppImage.sha256
+Pictor-0.8.7.AppImage
+Pictor-0.8.7.AppImage.zsync
+Pictor-0.8.7.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.6.AppImage
-./Pictor-0.8.6.AppImage
+chmod +x Pictor-0.8.7.AppImage
+./Pictor-0.8.7.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
+
+## Codec installation help (Fedora)
+
+The in-app **Tools → Codec support** dialog detects Fedora Silverblue/Atomic
+and shows the matching copyable commands. The required package set is:
+
+```text
+gstreamer1-plugins-base
+gstreamer1-plugins-good
+gstreamer1-plugins-bad-free
+gstreamer1-plugin-gtk4
+gstreamer1-plugin-libav
+gstreamer1-plugin-dav1d
+gstreamer1-plugin-openh264
+gstreamer1-plugins-ugly
+gstreamer1-vaapi
+```
+
+`gstreamer1-plugins-ugly` comes from RPM Fusion Free.
+
+Fedora Workstation:
+
+```bash
+sudo dnf install \
+  "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+sudo dnf install \
+  gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
+  gstreamer1-plugin-gtk4 gstreamer1-plugin-libav gstreamer1-plugin-dav1d \
+  gstreamer1-plugin-openh264 gstreamer1-plugins-ugly gstreamer1-vaapi
+```
+
+Fedora Silverblue / Fedora Atomic:
+
+```bash
+sudo rpm-ostree install \
+  "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+systemctl reboot
+sudo rpm-ostree install \
+  gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
+  gstreamer1-plugin-gtk4 gstreamer1-plugin-libav gstreamer1-plugin-dav1d \
+  gstreamer1-plugin-openh264 gstreamer1-plugins-ugly gstreamer1-vaapi
+systemctl reboot
+```
+
+Restart Pictor after installing on Workstation. Silverblue requires a reboot.
 
 ## Build dependencies (Fedora)
 
