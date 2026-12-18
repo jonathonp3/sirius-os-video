@@ -29,6 +29,7 @@ Implemented:
 - Media information: video/audio codec, resolution, duration, bitrate
 - GTK Pictor window with embedded `gtk4paintablesink` video surface
 - Fullscreen, About, keyboard transport shortcuts and window-size persistence
+- Compact window mode: minimum window is 482×320 with icon header controls and horizontally scrollable lower control rows
 - Volume persistence
 - Display queue and single-source timing for smooth HEVC/VP9 playback
 - Display pipeline reset when switching media, preventing stale frames
@@ -70,16 +71,16 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.3.AppImage
-Pictor-0.8.3.AppImage.zsync
-Pictor-0.8.3.AppImage.sha256
+Pictor-0.8.4.AppImage
+Pictor-0.8.4.AppImage.zsync
+Pictor-0.8.4.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.3.AppImage
-./Pictor-0.8.3.AppImage
+chmod +x Pictor-0.8.4.AppImage
+./Pictor-0.8.4.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.

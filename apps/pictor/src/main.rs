@@ -34,6 +34,8 @@ struct MediaTags {
 
 const SPEED_RATES: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const SPEED_LABELS: [&str; 6] = ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"];
+const MIN_WINDOW_WIDTH: i32 = 480;
+const MIN_WINDOW_HEIGHT: i32 = 320;
 
 fn speed_index(rate: f64) -> u32 {
     SPEED_RATES
@@ -54,6 +56,7 @@ struct Ui {
     window: adw::ApplicationWindow,
     header_bar: adw::HeaderBar,
     video: gtk::Picture,
+    panel_rows_scroll: gtk::ScrolledWindow,
     controls: gtk::Box,
     tracks: gtk::Box,
     extras: gtk::Box,
@@ -188,7 +191,7 @@ fn build_ui(app: &adw::Application) {
         .default_width(window_width)
         .default_height(window_height)
         .build();
-    window.set_size_request(900, 600);
+    window.set_size_request(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
 
     let saved_size = Rc::new(RefCell::new(Some((window.width(), window.height()))));
     let size_window = window.clone();
@@ -201,7 +204,10 @@ fn build_ui(app: &adw::Application) {
             return ControlFlow::Continue;
         }
         let size = (size_window.width(), size_window.height());
-        if size.0 >= 900 && size.1 >= 600 && *saved_size.borrow() != Some(size) {
+        if size.0 >= MIN_WINDOW_WIDTH
+            && size.1 >= MIN_WINDOW_HEIGHT
+            && *saved_size.borrow() != Some(size)
+        {
             *saved_size.borrow_mut() = Some(size);
             save_window_size(size.0, size.1);
         }
@@ -215,31 +221,41 @@ fn build_ui(app: &adw::Application) {
     mpris::spawn(mpris_sender, mpris_snapshot.clone());
 
     let header_bar = adw::HeaderBar::new();
-    let header_play = gtk::Button::with_label("Play");
+    let header_play = gtk::Button::from_icon_name("media-playback-start-symbolic");
+    header_play.set_tooltip_text(Some("Play"));
     let header_title = gtk::Label::new(Some("Nothing playing"));
     header_title.add_css_class("title");
+    header_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    header_title.set_max_width_chars(24);
     let queue_indicator = gtk::Label::new(None);
     queue_indicator.add_css_class("dim-label");
+    queue_indicator.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    queue_indicator.set_max_width_chars(24);
     let header_title_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     header_title_box.append(&header_title);
     header_title_box.append(&queue_indicator);
     header_bar.set_title_widget(Some(&header_title_box));
-    let open_files = gtk::Button::with_label("Open files");
-    let library_button = gtk::Button::with_label("Library");
-    let stop = gtk::Button::with_label("Stop");
-    let playlist_toggle = gtk::ToggleButton::with_label("Show playlist");
+    let open_files = gtk::Button::from_icon_name("document-open-symbolic");
+    open_files.set_tooltip_text(Some("Open files"));
+    let library_button = gtk::Button::from_icon_name("folder-music-symbolic");
+    library_button.set_tooltip_text(Some("Library"));
+    let stop = gtk::Button::from_icon_name("media-playback-stop-symbolic");
+    stop.set_tooltip_text(Some("Stop"));
+    let playlist_toggle = gtk::ToggleButton::new();
+    playlist_toggle.set_icon_name("view-list-symbolic");
     playlist_toggle.set_active(false);
     playlist_toggle.set_tooltip_text(Some("Show or hide the playlist"));
-    let hide_panels = gtk::Button::with_label("Hide panels");
+    let hide_panels = gtk::Button::from_icon_name("view-conceal-symbolic");
     hide_panels.set_tooltip_text(Some(
         "Hide all panels (F10 or H). Move the mouse to reveal them.",
     ));
-    let fullscreen = gtk::Button::with_label("Fullscreen");
+    let fullscreen = gtk::Button::from_icon_name("view-fullscreen-symbolic");
     fullscreen.set_tooltip_text(Some(
         "Toggle fullscreen (F11). Press F10 or H to hide or show panels.",
     ));
     let codec_details = gtk::Button::with_label("Codecs & tags");
     let codec_support = gtk::Button::with_label("Codec support");
+    let settings = gtk::Button::with_label("Settings");
     let about = gtk::Button::with_label("About");
     let tools_menu = gtk::Box::new(gtk::Orientation::Vertical, 4);
     tools_menu.set_margin_top(6);
@@ -248,13 +264,14 @@ fn build_ui(app: &adw::Application) {
     tools_menu.set_margin_end(6);
     tools_menu.append(&codec_details);
     tools_menu.append(&codec_support);
+    tools_menu.append(&settings);
     tools_menu.append(&about);
     let tools_popover = gtk::Popover::new();
     tools_popover.set_child(Some(&tools_menu));
     let tools = gtk::MenuButton::new();
-    tools.set_label("Tools");
+    tools.set_icon_name("open-menu-symbolic");
+    tools.set_tooltip_text(Some("Tools and settings"));
     tools.set_popover(Some(&tools_popover));
-    let settings = gtk::Button::with_label("Settings");
     header_bar.pack_start(&open_files);
     header_bar.pack_start(&library_button);
     header_bar.pack_start(&stop);
@@ -263,7 +280,6 @@ fn build_ui(app: &adw::Application) {
     header_bar.pack_end(&fullscreen);
     header_bar.pack_end(&playlist_toggle);
     header_bar.pack_end(&hide_panels);
-    header_bar.pack_end(&settings);
 
     let video = gtk::Picture::new();
     video.set_content_fit(gtk::ContentFit::Contain);
@@ -378,6 +394,7 @@ fn build_ui(app: &adw::Application) {
 
     let status = gtk::Label::new(Some(""));
     status.set_xalign(0.0);
+    status.set_ellipsize(gtk::pango::EllipsizeMode::End);
     status.add_css_class("dim-label");
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -385,10 +402,16 @@ fn build_ui(app: &adw::Application) {
     content.set_margin_bottom(10);
     content.set_margin_start(10);
     content.set_margin_end(10);
+    let panel_rows = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    panel_rows.append(&controls);
+    panel_rows.append(&tracks);
+    panel_rows.append(&extras);
+    let panel_rows_scroll = gtk::ScrolledWindow::new();
+    panel_rows_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+    panel_rows_scroll.set_propagate_natural_height(true);
+    panel_rows_scroll.set_child(Some(&panel_rows));
     content.append(&video);
-    content.append(&controls);
-    content.append(&tracks);
-    content.append(&extras);
+    content.append(&panel_rows_scroll);
     let playlist_panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
     playlist_panel.set_vexpand(true);
     playlist_panel.set_visible(false);
@@ -400,11 +423,16 @@ fn build_ui(app: &adw::Application) {
     playlist_toggle.connect_toggled(move |button| {
         let visible = button.is_active();
         playlist_panel_toggle.set_visible(visible);
-        button.set_label(if visible {
+        button.set_icon_name(if visible {
+            "view-conceal-symbolic"
+        } else {
+            "view-list-symbolic"
+        });
+        button.set_tooltip_text(Some(if visible {
             "Hide playlist"
         } else {
             "Show playlist"
-        });
+        }));
     });
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header_bar);
@@ -416,6 +444,7 @@ fn build_ui(app: &adw::Application) {
         window: window.clone(),
         header_bar: header_bar.clone(),
         video: video.clone(),
+        panel_rows_scroll: panel_rows_scroll.clone(),
         controls,
         tracks,
         extras,
@@ -569,6 +598,7 @@ fn build_ui(app: &adw::Application) {
 
 fn show_panels(ui: &Rc<Ui>, visible: bool) {
     ui.header_bar.set_visible(visible);
+    ui.panel_rows_scroll.set_visible(visible);
     ui.controls.set_visible(visible);
     ui.tracks.set_visible(visible);
     ui.extras.set_visible(visible);
@@ -1626,11 +1656,14 @@ fn poll(ui: &Rc<Ui>) {
     } else {
         "Play"
     });
-    ui.header_play.set_label(if state.state == "playing" {
-        "Pause"
+    let playing = state.state == "playing";
+    ui.header_play.set_icon_name(if playing {
+        "media-playback-pause-symbolic"
     } else {
-        "Play"
+        "media-playback-start-symbolic"
     });
+    ui.header_play
+        .set_tooltip_text(Some(if playing { "Pause" } else { "Play" }));
     ui.progress.set_range(0.0, state.duration_ms.max(1) as f64);
     if ui.seek_pending.borrow().is_none() && !ui.progress.has_focus() {
         ui.progress.set_value(state.position_ms as f64);
@@ -1950,7 +1983,7 @@ fn load_window_size() -> Option<(i32, i32)> {
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     let width = value.get("width")?.as_i64()? as i32;
     let height = value.get("height")?.as_i64()? as i32;
-    if width >= 900 && height >= 600 {
+    if width >= MIN_WINDOW_WIDTH && height >= MIN_WINDOW_HEIGHT {
         Some((width, height))
     } else {
         None

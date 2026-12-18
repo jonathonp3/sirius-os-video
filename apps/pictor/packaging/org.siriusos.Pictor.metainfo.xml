@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.4" date="2026-12-18">
+      <description><p>Allows the whole Pictor window to shrink much further by using compact header icons, ellipsized titles, and horizontally scrollable control rows. The minimum window size is now 482×320 instead of being constrained by toolbar width.</p></description>
+    </release>
     <release version="0.8.3" date="2026-12-17">
       <description><p>Add Apple Lossless (ALAC) audio playback, codec reporting and file association support.</p></description>
     </release>
