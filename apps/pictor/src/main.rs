@@ -59,7 +59,6 @@ struct Ui {
     panel_rows_scroll: gtk::ScrolledWindow,
     controls: gtk::Box,
     tracks: gtk::Box,
-    extras: gtk::Box,
     playlist_panel: gtk::Box,
     playlist_toggle: gtk::ToggleButton,
     panels_hidden: Cell<bool>,
@@ -352,7 +351,6 @@ fn build_ui(app: &adw::Application) {
     info.add_css_class("dim-label");
     tracks.append(&info);
 
-    let extras = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let speed = gtk::DropDown::from_strings(&SPEED_LABELS);
     speed.set_tooltip_text(Some("Playback speed"));
     speed.set_selected(speed_index(playback_rate));
@@ -369,12 +367,11 @@ fn build_ui(app: &adw::Application) {
     chapter_prev.set_tooltip_text(Some("Previous chapter"));
     let chapter_next = gtk::Button::from_icon_name("media-skip-forward-symbolic");
     chapter_next.set_tooltip_text(Some("Next chapter"));
-    extras.append(&gtk::Label::new(Some("Subtitle delay (ms)")));
-    extras.append(&subtitle_delay);
-    extras.append(&gtk::Label::new(Some("Chapter")));
-    extras.append(&chapter_prev);
-    extras.append(&chapter);
-    extras.append(&chapter_next);
+    let chapter_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    chapter_box.set_hexpand(true);
+    chapter_box.append(&chapter_prev);
+    chapter_box.append(&chapter);
+    chapter_box.append(&chapter_next);
 
     let playback_menu_content = gtk::Box::new(gtk::Orientation::Vertical, 10);
     playback_menu_content.set_margin_top(10);
@@ -398,15 +395,23 @@ fn build_ui(app: &adw::Application) {
     };
     playback_grid.attach(&menu_label("Audio"), 0, 0, 1, 1);
     playback_grid.attach(&audio, 1, 0, 1, 1);
-    playback_grid.attach(&menu_label("Subtitles"), 0, 1, 1, 1);
-    playback_grid.attach(&subtitle, 1, 1, 1, 1);
-    playback_grid.attach(&menu_label("Output"), 0, 2, 1, 1);
-    playback_grid.attach(&device, 1, 2, 1, 1);
-    playback_grid.attach(&menu_label("Speed"), 0, 3, 1, 1);
-    playback_grid.attach(&speed, 1, 3, 1, 1);
+    playback_grid.attach(&menu_label("Output"), 0, 1, 1, 1);
+    playback_grid.attach(&device, 1, 1, 1, 1);
+    playback_grid.attach(&menu_label("Subtitles"), 0, 2, 1, 1);
+    playback_grid.attach(&subtitle, 1, 2, 1, 1);
+    playback_grid.attach(&menu_label("Subtitle delay (ms)"), 0, 3, 1, 1);
+    playback_grid.attach(&subtitle_delay, 1, 3, 1, 1);
     load_subtitle.set_hexpand(true);
     playback_grid.attach(&load_subtitle, 0, 4, 2, 1);
-    for dropdown in [&audio, &subtitle, &device, &speed] {
+    playback_grid.attach(&menu_label("Speed"), 0, 5, 1, 1);
+    playback_grid.attach(&speed, 1, 5, 1, 1);
+    playback_grid.attach(&menu_label("Chapter"), 0, 6, 1, 1);
+    playback_grid.attach(&chapter_box, 1, 6, 1, 1);
+    subtitle_delay.set_hexpand(true);
+    subtitle_delay.set_halign(gtk::Align::Fill);
+    chapter.set_hexpand(true);
+    chapter.set_halign(gtk::Align::Fill);
+    for dropdown in [&audio, &subtitle, &device, &speed, &chapter] {
         dropdown.set_hexpand(true);
         dropdown.set_halign(gtk::Align::Fill);
     }
@@ -439,7 +444,6 @@ fn build_ui(app: &adw::Application) {
     let panel_rows = gtk::Box::new(gtk::Orientation::Vertical, 8);
     panel_rows.append(&controls);
     panel_rows.append(&tracks);
-    panel_rows.append(&extras);
     let panel_rows_scroll = gtk::ScrolledWindow::new();
     panel_rows_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
     panel_rows_scroll.set_propagate_natural_height(true);
@@ -481,7 +485,6 @@ fn build_ui(app: &adw::Application) {
         panel_rows_scroll: panel_rows_scroll.clone(),
         controls,
         tracks,
-        extras,
         playlist_panel,
         playlist_toggle: playlist_toggle.clone(),
         panels_hidden: Cell::new(false),
@@ -635,7 +638,6 @@ fn show_panels(ui: &Rc<Ui>, visible: bool) {
     ui.panel_rows_scroll.set_visible(visible);
     ui.controls.set_visible(visible);
     ui.tracks.set_visible(visible);
-    ui.extras.set_visible(visible);
     ui.status.set_visible(visible);
     ui.playlist_panel
         .set_visible(visible && ui.playlist_toggle.is_active());
