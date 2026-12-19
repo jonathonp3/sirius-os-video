@@ -38,7 +38,19 @@ const MIN_WINDOW_WIDTH: i32 = 480;
 const MIN_WINDOW_HEIGHT: i32 = 320;
 const RPM_FUSION_FREE_RELEASE: &str =
     "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm";
-const FEDORA_CODEC_PACKAGES: &str = "gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-gtk4 gstreamer1-plugin-libav gstreamer1-plugin-dav1d gstreamer1-plugin-openh264 gstreamer1-plugins-ugly gstreamer1-vaapi";
+const FEDORA_CODEC_PACKAGES: [&str; 9] = [
+    "gstreamer1-plugins-base",
+    "gstreamer1-plugins-good",
+    "gstreamer1-plugins-bad-free",
+    "gstreamer1-plugin-gtk4",
+    "gstreamer1-plugin-libav",
+    "gstreamer1-plugin-dav1d",
+    "gstreamer1-plugin-openh264",
+    "gstreamer1-plugins-ugly",
+    "gstreamer1-vaapi",
+];
+const FEDORA_ACCELERATION_PACKAGES: [&str; 2] =
+    ["mesa-va-drivers-freeworld", "mesa-vulkan-drivers-freeworld"];
 
 fn speed_index(rate: f64) -> u32 {
     SPEED_RATES
@@ -1076,8 +1088,54 @@ fn show_codec_support(parent: &adw::ApplicationWindow) {
         ("Ogg", &["oggdemux"]),
         ("FLV", &["flvdemux"]),
     ]));
-    content.append(&tool_section("INSTALL HELP"));
     let help = codec_install_help();
+    content.append(&tool_section("HARDWARE ACCELERATION"));
+    let hardware_intro = gtk::Label::new(Some(
+        "Hardware decoding is optional. Pictor uses it when the GPU driver and GStreamer expose hardware decoders, and falls back to software decoding otherwise.",
+    ));
+    hardware_intro.set_xalign(0.0);
+    hardware_intro.set_wrap(true);
+    hardware_intro.add_css_class("dim-label");
+    content.append(&hardware_intro);
+    let hardware_grid = detail_grid();
+    detail_row(
+        &hardware_grid,
+        0,
+        "Supported GPUs",
+        "AMD and Intel GPUs via VA-API. NVIDIA GPUs use the driver-provided NVDEC path instead of these Mesa packages.".into(),
+    );
+    detail_row(
+        &hardware_grid,
+        1,
+        "mesa-va-drivers-freeworld",
+        "VA-API drivers for AMD/Intel GPUs, including codec support omitted from Fedora's default Mesa build.".into(),
+    );
+    detail_row(
+        &hardware_grid,
+        2,
+        "mesa-vulkan-drivers-freeworld",
+        "Full Vulkan drivers for AMD/Intel GPUs; used by Vulkan-based rendering and video paths, not a codec by itself.".into(),
+    );
+    detail_row(
+        &hardware_grid,
+        3,
+        "gstreamer1-vaapi",
+        "Exposes vaapih264dec, vaapihevcdec, vaapivp9dec, and vaapiav1dec to Pictor.".into(),
+    );
+    content.append(&hardware_grid);
+    codec_command_row(
+        &content,
+        "Install Mesa hardware acceleration drivers (AMD/Intel)",
+        &help.acceleration_command,
+    );
+    let hardware_note = gtk::Label::new(Some(
+        "Hardware decoder availability depends on the GPU, kernel driver, and installed GStreamer plugins. The Mesa freeworld packages come from RPM Fusion Free.",
+    ));
+    hardware_note.set_xalign(0.0);
+    hardware_note.set_wrap(true);
+    hardware_note.add_css_class("dim-label");
+    content.append(&hardware_note);
+    content.append(&tool_section("INSTALL HELP"));
     let help_platform = gtk::Label::new(Some(&help.platform));
     help_platform.set_xalign(0.0);
     help_platform.add_css_class("dim-label");
@@ -1105,6 +1163,7 @@ struct CodecInstallHelp {
     platform: String,
     repository_command: String,
     install_command: String,
+    acceleration_command: String,
     note: &'static str,
 }
 
@@ -1112,18 +1171,60 @@ fn codec_install_help() -> CodecInstallHelp {
     if Path::new("/run/ostree-booted").exists() {
         CodecInstallHelp {
             platform: "Fedora Silverblue / Fedora Atomic".into(),
-            repository_command: format!("sudo rpm-ostree install {RPM_FUSION_FREE_RELEASE}"),
-            install_command: format!("sudo rpm-ostree install {FEDORA_CODEC_PACKAGES}"),
-            note: "Reboot after enabling RPM Fusion if it is not already enabled. Reboot after installing codecs.",
+            repository_command: format_install_command(
+                "sudo rpm-ostree install",
+                &[RPM_FUSION_FREE_RELEASE],
+                true,
+            ),
+            install_command: format_install_command(
+                "sudo rpm-ostree install",
+                &FEDORA_CODEC_PACKAGES,
+                true,
+            ),
+            acceleration_command: format_install_command(
+                "sudo rpm-ostree install",
+                &FEDORA_ACCELERATION_PACKAGES,
+                true,
+            ),
+            note: "The commands include the required reboots. Enable RPM Fusion Free first if it is not already enabled, then restart Pictor after the final reboot.",
         }
     } else {
         CodecInstallHelp {
             platform: "Fedora Workstation".into(),
-            repository_command: format!("sudo dnf install {RPM_FUSION_FREE_RELEASE}"),
-            install_command: format!("sudo dnf install {FEDORA_CODEC_PACKAGES}"),
-            note: "Enable RPM Fusion Free first if it is not already enabled, then restart Pictor after installing codecs.",
+            repository_command: format_install_command(
+                "sudo dnf install",
+                &[RPM_FUSION_FREE_RELEASE],
+                false,
+            ),
+            install_command: format_install_command(
+                "sudo dnf install",
+                &FEDORA_CODEC_PACKAGES,
+                false,
+            ),
+            acceleration_command: format_install_command(
+                "sudo dnf install",
+                &FEDORA_ACCELERATION_PACKAGES,
+                false,
+            ),
+            note: "Enable RPM Fusion Free first if it is not already enabled, then restart Pictor after installing codecs and drivers.",
         }
     }
+}
+
+fn format_install_command(prefix: &str, packages: &[&str], reboot: bool) -> String {
+    let mut command = format!("{prefix} \\\n");
+    for (index, package) in packages.iter().enumerate() {
+        command.push_str("  ");
+        command.push_str(package);
+        if index + 1 != packages.len() {
+            command.push_str(" \\");
+        }
+        command.push('\n');
+    }
+    if reboot {
+        command.push_str("systemctl reboot");
+    }
+    command.trim_end().to_string()
 }
 
 fn codec_command_row(parent: &gtk::Box, title: &str, command: &str) {

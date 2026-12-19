@@ -72,16 +72,16 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.7.AppImage
-Pictor-0.8.7.AppImage.zsync
-Pictor-0.8.7.AppImage.sha256
+Pictor-0.8.8.AppImage
+Pictor-0.8.8.AppImage.zsync
+Pictor-0.8.8.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.7.AppImage
-./Pictor-0.8.7.AppImage
+chmod +x Pictor-0.8.8.AppImage
+./Pictor-0.8.8.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
@@ -111,9 +111,15 @@ Fedora Workstation:
 sudo dnf install \
   "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
 sudo dnf install \
-  gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
-  gstreamer1-plugin-gtk4 gstreamer1-plugin-libav gstreamer1-plugin-dav1d \
-  gstreamer1-plugin-openh264 gstreamer1-plugins-ugly gstreamer1-vaapi
+  gstreamer1-plugins-base \
+  gstreamer1-plugins-good \
+  gstreamer1-plugins-bad-free \
+  gstreamer1-plugin-gtk4 \
+  gstreamer1-plugin-libav \
+  gstreamer1-plugin-dav1d \
+  gstreamer1-plugin-openh264 \
+  gstreamer1-plugins-ugly \
+  gstreamer1-vaapi
 ```
 
 Fedora Silverblue / Fedora Atomic:
@@ -123,13 +129,55 @@ sudo rpm-ostree install \
   "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
 systemctl reboot
 sudo rpm-ostree install \
-  gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
-  gstreamer1-plugin-gtk4 gstreamer1-plugin-libav gstreamer1-plugin-dav1d \
-  gstreamer1-plugin-openh264 gstreamer1-plugins-ugly gstreamer1-vaapi
+  gstreamer1-plugins-base \
+  gstreamer1-plugins-good \
+  gstreamer1-plugins-bad-free \
+  gstreamer1-plugin-gtk4 \
+  gstreamer1-plugin-libav \
+  gstreamer1-plugin-dav1d \
+  gstreamer1-plugin-openh264 \
+  gstreamer1-plugins-ugly \
+  gstreamer1-vaapi
 systemctl reboot
 ```
 
 Restart Pictor after installing on Workstation. Silverblue requires a reboot.
+
+### Hardware acceleration (AMD/Intel)
+
+Hardware decoding is optional. Pictor uses it when the GPU driver and
+GStreamer expose hardware decoders, and falls back to software decoding
+otherwise.
+
+- `mesa-va-drivers-freeworld` — VA-API drivers for AMD/Intel GPUs, including
+  codec support omitted from Fedora's default Mesa build
+- `mesa-vulkan-drivers-freeworld` — full Vulkan drivers for AMD/Intel GPUs,
+  used by Vulkan-based rendering and video paths; not a codec by itself
+- `gstreamer1-vaapi` — exposes `vaapih264dec`, `vaapihevcdec`, `vaapivp9dec`,
+  and `vaapiav1dec` to Pictor
+
+AMD and Intel GPUs use the VA-API path above. NVIDIA GPUs use the
+driver-provided NVDEC path instead of these Mesa packages.
+
+Fedora Workstation:
+
+```bash
+sudo dnf install \
+  mesa-va-drivers-freeworld \
+  mesa-vulkan-drivers-freeworld
+```
+
+Fedora Silverblue / Fedora Atomic:
+
+```bash
+sudo rpm-ostree install \
+  mesa-va-drivers-freeworld \
+  mesa-vulkan-drivers-freeworld
+systemctl reboot
+```
+
+Hardware decoder availability depends on the GPU, kernel driver, and installed
+GStreamer plugins. The Mesa freeworld packages come from RPM Fusion Free.
 
 ## Build dependencies (Fedora)
 
