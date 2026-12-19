@@ -37,7 +37,8 @@ Implemented:
 - Debounced seek handling with display reconnect
 - Last-used file/folder directory remembered across launches
 - Playlist show/hide toggle in the header
-- Header Play/Pause button and fullscreen-by-default startup
+- Header Play/Pause button and windowed startup using the saved window size
+- Inhibits idle screen blanking and suspend while media is playing
 - F10/H, the Hide panels button, or double-clicking the video toggles all panels; hidden panels stay hidden until explicitly toggled
 - Launching Pictor again presents the existing window instead of opening a hidden duplicate
 - Correct audio/video clock sync in the in-process player
@@ -72,16 +73,16 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.9.AppImage
-Pictor-0.8.9.AppImage.zsync
-Pictor-0.8.9.AppImage.sha256
+Pictor-0.8.10.AppImage
+Pictor-0.8.10.AppImage.zsync
+Pictor-0.8.10.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.9.AppImage
-./Pictor-0.8.9.AppImage
+chmod +x Pictor-0.8.10.AppImage
+./Pictor-0.8.10.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
@@ -101,7 +102,6 @@ gstreamer1-plugin-libav
 gstreamer1-plugin-dav1d
 gstreamer1-plugin-openh264
 gstreamer1-plugins-ugly
-gstreamer1-vaapi
 ```
 
 `gstreamer1-plugins-ugly` comes from RPM Fusion Free.
@@ -126,8 +126,7 @@ sudo dnf install \
   gstreamer1-plugin-libav \
   gstreamer1-plugin-dav1d \
   gstreamer1-plugin-openh264 \
-  gstreamer1-plugins-ugly \
-  gstreamer1-vaapi
+  gstreamer1-plugins-ugly
 ```
 
 ### Fedora Silverblue / Fedora Atomic
@@ -151,14 +150,13 @@ sudo rpm-ostree install \
   gstreamer1-plugin-libav \
   gstreamer1-plugin-dav1d \
   gstreamer1-plugin-openh264 \
-  gstreamer1-plugins-ugly \
-  gstreamer1-vaapi
+  gstreamer1-plugins-ugly
 systemctl reboot
 ```
 
 After install, restart Pictor. Reopen **Tools → Codec support** and confirm the
-decoder rows show elements such as `avdec_h264`, `dav1ddec`, or
-`vaapih264dec` instead of `Missing`. Pictor uses hardware decoders when the GPU
+decoder rows show elements such as `avdec_h264`, `avdec_h265`, `dav1ddec`, or
+`vah265dec` instead of `Missing`. Pictor uses hardware decoders when the GPU
 exposes them.
 
 ### Hardware acceleration (AMD/Intel)
@@ -171,8 +169,10 @@ otherwise.
   codec support omitted from Fedora's default Mesa build
 - `mesa-vulkan-drivers-freeworld` — full Vulkan drivers for AMD/Intel GPUs,
   used by Vulkan-based rendering and video paths; not a codec by itself
-- `gstreamer1-vaapi` — exposes `vaapih264dec`, `vaapihevcdec`, `vaapivp9dec`,
-  and `vaapiav1dec` to Pictor
+- `gstreamer1-plugins-bad-free` — on GStreamer 1.28+, provides the VA-API
+  plugin and current decoder names such as `vah264dec`, `vah265dec`,
+  `vavp9dec`, and `vaav1dec`; older Fedora releases may use
+  `gstreamer1-vaapi` for legacy `vaapi*dec` elements
 
 AMD and Intel GPUs use the VA-API path above. NVIDIA GPUs use the
 driver-provided NVDEC path instead of these Mesa packages.

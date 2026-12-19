@@ -23,6 +23,8 @@ mod player;
 use player::{ActiveDecoder, Chapter, DecodeMode, LocalPlayer, SubtitleStyle, apply_decode_mode};
 mod mpris;
 use mpris::{Command as MprisCommand, MprisSnapshot};
+mod idle;
+use idle::IdleInhibitor;
 mod settings;
 
 #[derive(Clone, Default)]
@@ -38,7 +40,7 @@ const MIN_WINDOW_WIDTH: i32 = 480;
 const MIN_WINDOW_HEIGHT: i32 = 320;
 const RPM_FUSION_FREE_RELEASE: &str =
     "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm";
-const FEDORA_CODEC_PACKAGES: [&str; 9] = [
+const FEDORA_CODEC_PACKAGES: [&str; 8] = [
     "gstreamer1-plugins-base",
     "gstreamer1-plugins-good",
     "gstreamer1-plugins-bad-free",
@@ -47,7 +49,6 @@ const FEDORA_CODEC_PACKAGES: [&str; 9] = [
     "gstreamer1-plugin-dav1d",
     "gstreamer1-plugin-openh264",
     "gstreamer1-plugins-ugly",
-    "gstreamer1-vaapi",
 ];
 const FEDORA_ACCELERATION_PACKAGES: [&str; 2] =
     ["mesa-va-drivers-freeworld", "mesa-vulkan-drivers-freeworld"];
@@ -77,6 +78,7 @@ struct Ui {
     playlist_panel: gtk::Box,
     playlist_toggle: gtk::ToggleButton,
     panels_hidden: Cell<bool>,
+    idle_inhibitor: RefCell<Option<IdleInhibitor>>,
     player: RefCell<LocalPlayer>,
     header_title: gtk::Label,
     queue_indicator: gtk::Label,
@@ -503,6 +505,7 @@ fn build_ui(app: &adw::Application) {
         playlist_panel,
         playlist_toggle: playlist_toggle.clone(),
         panels_hidden: Cell::new(false),
+        idle_inhibitor: RefCell::new(None),
         player: RefCell::new(local_player),
         header_title,
         queue_indicator,
@@ -645,7 +648,6 @@ fn build_ui(app: &adw::Application) {
         *slot.borrow_mut() = Some(ui.clone());
     });
     window.present();
-    window.fullscreen();
 }
 
 fn show_panels(ui: &Rc<Ui>, visible: bool) {
@@ -1053,15 +1055,21 @@ fn show_codec_support(parent: &adw::ApplicationWindow) {
     content.append(&codec_support_grid(&[
         (
             "H.264 / AVC",
-            &["avdec_h264", "vaapih264dec", "openh264dec"],
+            &["avdec_h264", "vah264dec", "vaapih264dec", "openh264dec"],
         ),
         (
             "H.265 / HEVC",
-            &["avdec_hevc", "vaapihevcdec", "v4l2slh265dec"],
+            &[
+                "avdec_h265",
+                "avdec_hevc",
+                "vah265dec",
+                "vaapihevcdec",
+                "v4l2slh265dec",
+            ],
         ),
-        ("VP8", &["vp8dec", "vaapivp8dec"]),
-        ("VP9", &["vp9dec", "vaapivp9dec"]),
-        ("AV1", &["dav1ddec", "avdec_av1", "vaapiav1dec"]),
+        ("VP8", &["vp8dec", "vavp8dec", "vaapivp8dec"]),
+        ("VP9", &["vp9dec", "vavp9dec", "vaapivp9dec"]),
+        ("AV1", &["dav1ddec", "avdec_av1", "vaav1dec", "vaapiav1dec"]),
         ("MPEG-2", &["mpeg2dec", "avdec_mpeg2video"]),
         ("MPEG-4", &["avdec_mpeg4"]),
         ("Theora", &["theoradec"]),
@@ -1119,8 +1127,8 @@ fn show_codec_support(parent: &adw::ApplicationWindow) {
     detail_row(
         &hardware_grid,
         3,
-        "gstreamer1-vaapi",
-        "Exposes vaapih264dec, vaapihevcdec, vaapivp9dec, and vaapiav1dec to Pictor.".into(),
+        "gstreamer1-plugins-bad-free",
+        "On GStreamer 1.28+, provides the VA-API plugin and vah264dec, vah265dec, vavp9dec, and vaav1dec. Older Fedora releases may use gstreamer1-vaapi for legacy vaapi*dec elements.".into(),
     );
     content.append(&hardware_grid);
     codec_command_row(
@@ -1841,9 +1849,22 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
     ui.header_title.set_text(&title);
 }
 
+fn sync_idle_inhibitor(ui: &Rc<Ui>, playing: bool) {
+    if playing {
+        if ui.idle_inhibitor.borrow().is_none() {
+            if let Some(inhibitor) = IdleInhibitor::acquire() {
+                *ui.idle_inhibitor.borrow_mut() = Some(inhibitor);
+            }
+        }
+    } else if let Some(inhibitor) = ui.idle_inhibitor.borrow_mut().take() {
+        inhibitor.release();
+    }
+}
+
 fn poll(ui: &Rc<Ui>) {
     handle_mpris_commands(ui);
     let state = ui.player.borrow().state();
+    sync_idle_inhibitor(ui, state.state == "playing" && !state.eos);
     let hardware_error = ui.player.borrow().take_hardware_error();
     if let Some(error) = hardware_error {
         if ui.decode_mode.get() != DecodeMode::SoftwareOnly {
