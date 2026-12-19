@@ -72,16 +72,16 @@ Still to do:
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.8.AppImage
-Pictor-0.8.8.AppImage.zsync
-Pictor-0.8.8.AppImage.sha256
+Pictor-0.8.9.AppImage
+Pictor-0.8.9.AppImage.zsync
+Pictor-0.8.9.AppImage.sha256
 ```
 
 Download the AppImage, verify its checksum, make it executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.8.AppImage
-./Pictor-0.8.8.AppImage
+chmod +x Pictor-0.8.9.AppImage
+./Pictor-0.8.9.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
@@ -89,7 +89,8 @@ The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paint
 ## Codec installation help (Fedora)
 
 The in-app **Tools → Codec support** dialog detects Fedora Silverblue/Atomic
-and shows the matching copyable commands. The required package set is:
+and shows the matching copyable commands. Copy each step into a terminal and
+run it in order. The required package set is:
 
 ```text
 gstreamer1-plugins-base
@@ -105,11 +106,18 @@ gstreamer1-vaapi
 
 `gstreamer1-plugins-ugly` comes from RPM Fusion Free.
 
-Fedora Workstation:
+### Fedora Workstation
+
+Step 1 — Enable RPM Fusion Free (skip if already enabled):
 
 ```bash
 sudo dnf install \
   "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+```
+
+Step 2 — Install codec packages:
+
+```bash
 sudo dnf install \
   gstreamer1-plugins-base \
   gstreamer1-plugins-good \
@@ -122,12 +130,19 @@ sudo dnf install \
   gstreamer1-vaapi
 ```
 
-Fedora Silverblue / Fedora Atomic:
+### Fedora Silverblue / Fedora Atomic
+
+Step 1 — Enable RPM Fusion Free (skip if already enabled):
 
 ```bash
 sudo rpm-ostree install \
   "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
 systemctl reboot
+```
+
+Step 2 — Install codec packages:
+
+```bash
 sudo rpm-ostree install \
   gstreamer1-plugins-base \
   gstreamer1-plugins-good \
@@ -141,7 +156,10 @@ sudo rpm-ostree install \
 systemctl reboot
 ```
 
-Restart Pictor after installing on Workstation. Silverblue requires a reboot.
+After install, restart Pictor. Reopen **Tools → Codec support** and confirm the
+decoder rows show elements such as `avdec_h264`, `dav1ddec`, or
+`vaapih264dec` instead of `Missing`. Pictor uses hardware decoders when the GPU
+exposes them.
 
 ### Hardware acceleration (AMD/Intel)
 

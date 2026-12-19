@@ -1127,6 +1127,7 @@ fn show_codec_support(parent: &adw::ApplicationWindow) {
         &content,
         "Install Mesa hardware acceleration drivers (AMD/Intel)",
         &help.acceleration_command,
+        "Copy command",
     );
     let hardware_note = gtk::Label::new(Some(
         "Hardware decoder availability depends on the GPU, kernel driver, and installed GStreamer plugins. The Mesa freeworld packages come from RPM Fusion Free.",
@@ -1142,15 +1143,29 @@ fn show_codec_support(parent: &adw::ApplicationWindow) {
     content.append(&help_platform);
     codec_command_row(
         &content,
-        "Enable RPM Fusion Free (if needed)",
+        "Step 1 — Enable RPM Fusion Free (skip if already enabled)",
         &help.repository_command,
+        "Copy Step 1",
     );
-    codec_command_row(&content, "Install codecs", &help.install_command);
+    codec_command_row(
+        &content,
+        "Step 2 — Install Pictor codec packages",
+        &help.install_command,
+        "Copy Step 2",
+    );
     let help_note = gtk::Label::new(Some(help.note));
     help_note.set_xalign(0.0);
     help_note.set_wrap(true);
     help_note.add_css_class("dim-label");
     content.append(&help_note);
+    content.append(&tool_section("AFTER INSTALL"));
+    let after_install = gtk::Label::new(Some(
+        "Restart Pictor after installation (reboot if required). Reopen Tools → Codec support and confirm the decoder rows show elements such as avdec_h264, dav1ddec, or vaapih264dec instead of Missing. Pictor uses hardware decoders when the GPU exposes them.",
+    ));
+    after_install.set_xalign(0.0);
+    after_install.set_wrap(true);
+    after_install.add_css_class("dim-label");
+    content.append(&after_install);
     let scroll = gtk::ScrolledWindow::new();
     scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroll.set_vexpand(true);
@@ -1170,7 +1185,7 @@ struct CodecInstallHelp {
 fn codec_install_help() -> CodecInstallHelp {
     if Path::new("/run/ostree-booted").exists() {
         CodecInstallHelp {
-            platform: "Fedora Silverblue / Fedora Atomic".into(),
+            platform: "Detected: Fedora Silverblue / Fedora Atomic".into(),
             repository_command: format_install_command(
                 "sudo rpm-ostree install",
                 &[RPM_FUSION_FREE_RELEASE],
@@ -1186,11 +1201,11 @@ fn codec_install_help() -> CodecInstallHelp {
                 &FEDORA_ACCELERATION_PACKAGES,
                 true,
             ),
-            note: "The commands include the required reboots. Enable RPM Fusion Free first if it is not already enabled, then restart Pictor after the final reboot.",
+            note: "Step 1 and Step 2 include the required reboots. Skip Step 1 if RPM Fusion Free is already enabled.",
         }
     } else {
         CodecInstallHelp {
-            platform: "Fedora Workstation".into(),
+            platform: "Detected: Fedora Workstation".into(),
             repository_command: format_install_command(
                 "sudo dnf install",
                 &[RPM_FUSION_FREE_RELEASE],
@@ -1206,7 +1221,7 @@ fn codec_install_help() -> CodecInstallHelp {
                 &FEDORA_ACCELERATION_PACKAGES,
                 false,
             ),
-            note: "Enable RPM Fusion Free first if it is not already enabled, then restart Pictor after installing codecs and drivers.",
+            note: "Skip Step 1 if RPM Fusion Free is already enabled. Restart Pictor after Step 2.",
         }
     }
 }
@@ -1227,7 +1242,7 @@ fn format_install_command(prefix: &str, packages: &[&str], reboot: bool) -> Stri
     command.trim_end().to_string()
 }
 
-fn codec_command_row(parent: &gtk::Box, title: &str, command: &str) {
+fn codec_command_row(parent: &gtk::Box, title: &str, command: &str, copy_label: &str) {
     let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
     let title_label = gtk::Label::new(Some(title));
     title_label.set_xalign(0.0);
@@ -1238,17 +1253,19 @@ fn codec_command_row(parent: &gtk::Box, title: &str, command: &str) {
     command_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     command_label.set_selectable(true);
     command_label.add_css_class("monospace");
-    let copy_button = gtk::Button::with_label("Copy command");
+    let copy_button = gtk::Button::with_label(copy_label);
     copy_button.set_halign(gtk::Align::Start);
     let command_for_copy = command.to_string();
+    let reset_label = copy_label.to_string();
     copy_button.connect_clicked(move |button| {
         if let Some(display) = gtk::gdk::Display::default() {
             display.clipboard().set_text(&command_for_copy);
         }
         button.set_label("Copied");
         let reset_button = button.clone();
+        let reset_label = reset_label.clone();
         glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
-            reset_button.set_label("Copy command");
+            reset_button.set_label(&reset_label);
         });
     });
     row.append(&title_label);

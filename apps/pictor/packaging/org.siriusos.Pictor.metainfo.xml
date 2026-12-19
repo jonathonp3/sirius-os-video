@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.9" date="2026-12-19">
+      <description><p>Makes codec installation help step-by-step: detected platform, numbered copy/paste commands, step-specific Copy buttons, and an After Install verification guide.</p></description>
+    </release>
     <release version="0.8.8" date="2026-12-19">
       <description><p>Formats Fedora package commands with one package per line and adds hardware acceleration guidance for the Mesa freeworld VA-API and Vulkan drivers, including when each package is needed.</p></description>
     </release>
