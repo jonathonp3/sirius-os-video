@@ -1,7 +1,6 @@
 //! Pictor settings and desktop-integration controls.
 
 use super::*;
-use gtk::gio::prelude::AppInfoExt;
 use gtk::glib;
 use std::process::Command as ProcessCommand;
 use std::sync::mpsc::TryRecvError;
@@ -355,36 +354,71 @@ fn row(label: &str, control: &gtk::Switch) -> gtk::Box {
     row
 }
 
-fn set_default_player(status: &gtk::Label) {
-    let executable = std::env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok());
-    let Some(executable) = executable else {
-        status.set_text("Could not find the running Pictor executable.");
-        return;
-    };
-    let command = format!("\"{}\" %U", executable.display());
-    let info = match gtk::gio::AppInfo::create_from_commandline(
-        command,
-        Some("Pictor"),
-        gtk::gio::AppInfoCreateFlags::NONE,
-    ) {
-        Ok(info) => info,
-        Err(error) => {
-            status.set_text(&format!("Could not create the Open With handler: {error}"));
-            return;
+fn desktop_entry_available(desktop_id: &str) -> bool {
+    gtk::glib::user_data_dir()
+        .join("applications")
+        .join(desktop_id)
+        .exists()
+        || std::path::Path::new("/usr/share/applications")
+            .join(desktop_id)
+            .exists()
+}
+
+fn pictor_desktop_id() -> Option<String> {
+    for desktop_id in ["org.siriusos.Pictor.desktop", "pictor.desktop"] {
+        if desktop_entry_available(desktop_id) {
+            return Some(desktop_id.to_string());
         }
+    }
+    None
+}
+
+fn set_mime_default(mime: &str, desktop_id: &str) -> Result<(), String> {
+    if let Ok(output) = std::process::Command::new("gio")
+        .args(["mime", mime, desktop_id])
+        .output()
+    {
+        if output.status.success() {
+            return Ok(());
+        }
+    }
+    match std::process::Command::new("xdg-mime")
+        .args(["default", desktop_id, mime])
+        .output()
+    {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => {
+            let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(if message.is_empty() {
+                format!("could not set {mime}")
+            } else {
+                message
+            })
+        }
+        Err(error) => Err(format!("could not run xdg-mime: {error}")),
+    }
+}
+
+fn set_default_player(status: &gtk::Label) {
+    let Some(desktop_id) = pictor_desktop_id() else {
+        status.set_text(
+            "No installed Pictor desktop entry found; integrate Pictor with Gearlever first.",
+        );
+        return;
     };
     let mut failed = 0;
     for mime in VIDEO_MIME_TYPES {
-        if info.set_as_default_for_type(mime).is_err() {
+        if set_mime_default(mime, &desktop_id).is_err() {
             failed += 1;
         }
     }
     if failed == 0 {
         status.set_text("Pictor is now the default player for common video formats.");
     } else {
-        status.set_text("Could not set all video associations. Check the install and try again.");
+        status.set_text(&format!(
+            "Could not set {failed} of {} video associations. Check the install and try again.",
+            VIDEO_MIME_TYPES.len()
+        ));
     }
 }
 

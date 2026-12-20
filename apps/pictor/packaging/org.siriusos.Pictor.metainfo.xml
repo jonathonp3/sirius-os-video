@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.11" date="2026-12-20">
+      <description><p>Use Pictor's installed desktop entry for the Settings default video player action, so the MIME associations target Pictor correctly.</p></description>
+    </release>
     <release version="0.8.10" date="2026-12-19">
       <description><p>Recognizes GStreamer 1.28 decoder names such as avdec_h265 and vah265dec, starts in a normal saved-size window instead of fullscreen, prevents screen blanking and suspend while playing, and updates VA-API package guidance for current GStreamer.</p></description>
     </release>
