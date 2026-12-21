@@ -70,6 +70,10 @@ Still to do:
 
 ## AppImage
 
+Gearlever is the supported way to install and update Pictor. See
+[docs/gearlever-releases.md](docs/gearlever-releases.md) for the release
+contract and update procedure.
+
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
@@ -78,7 +82,8 @@ Pictor-0.8.10.AppImage.zsync
 Pictor-0.8.10.AppImage.sha256
 ```
 
-Download the AppImage, verify its checksum, make it executable and run it:
+For manual testing, download the AppImage, verify its checksum, make it
+executable and run it:
 
 ```bash
 chmod +x Pictor-0.8.10.AppImage
