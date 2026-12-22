@@ -717,6 +717,10 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
             let params: PlaylistCreateParams = serde_json::from_value(params.clone())?;
             serde_json::to_value(store.create_playlist(&params.name)?)?
         }
+        "playlist.create_from_items" => {
+            let params: PlaylistCreateFromItemsParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.create_playlist_from_items(&params.name, &params.items)?)?
+        }
         "playlist.rename" => {
             let params: PlaylistRenameRequest = serde_json::from_value(params.clone())?;
             serde_json::to_value(store.rename_playlist(params.id, &params.name)?)?
@@ -747,6 +751,15 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
             let params: PlaylistExportParams = serde_json::from_value(params.clone())?;
             serde_json::to_value(store.export(
                 params.id,
+                Path::new(&params.path),
+                params.relative.unwrap_or(false),
+                params.force.unwrap_or(false),
+            )?)?
+        }
+        "playlist.export_items" => {
+            let params: PlaylistExportItemsParams = serde_json::from_value(params.clone())?;
+            serde_json::to_value(store.export_items(
+                &params.items,
                 Path::new(&params.path),
                 params.relative.unwrap_or(false),
                 params.force.unwrap_or(false),

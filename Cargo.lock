@@ -1301,7 +1301,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pictor"
-version = "0.8.13"
+version = "0.8.14"
 dependencies = [
  "anyhow",
  "glib",
@@ -1557,7 +1557,7 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "sirius-video-client"
-version = "0.8.13"
+version = "0.8.14"
 dependencies = [
  "serde",
  "serde_json",
@@ -1566,7 +1566,7 @@ dependencies = [
 
 [[package]]
 name = "sirius-video-engine"
-version = "0.8.13"
+version = "0.8.14"
 dependencies = [
  "anyhow",
  "gstreamer",
@@ -1579,14 +1579,14 @@ dependencies = [
 
 [[package]]
 name = "sirius-video-protocol"
-version = "0.8.13"
+version = "0.8.14"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "sirius-video-tray"
-version = "0.8.13"
+version = "0.8.14"
 dependencies = [
  "ksni",
 ]

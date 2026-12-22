@@ -154,6 +154,40 @@ impl Store {
         self.playlist(self.conn.last_insert_rowid())
     }
 
+    pub fn create_playlist_from_items(
+        &self,
+        name: &str,
+        items: &[PlaylistItemInput],
+    ) -> Result<PlaylistGetResult> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(anyhow!("playlist name is empty"));
+        }
+        if items.is_empty() {
+            return Err(anyhow!("playlist has no items"));
+        }
+        let transaction = self.conn.unchecked_transaction()?;
+        transaction.execute(
+            "INSERT INTO playlists(name, created_at, updated_at) VALUES (?1, ?2, ?2)",
+            params![name, now()],
+        )?;
+        let id = transaction.last_insert_rowid();
+        for (position, item) in items.iter().enumerate() {
+            transaction.execute(
+                "INSERT INTO playlist_items(playlist_id, path, title, duration_ms, position) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    id,
+                    item.path,
+                    item.title,
+                    item.duration_ms,
+                    position as i64
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        self.playlist(id)
+    }
+
     pub fn rename_playlist(&self, id: i64, name: &str) -> Result<PlaylistGetResult> {
         let name = name.trim();
         if name.is_empty() {
@@ -262,6 +296,43 @@ impl Store {
         force: bool,
     ) -> Result<PlaylistExportResult> {
         let playlist = self.playlist(id)?;
+        self.write_m3u(
+            &playlist
+                .items
+                .into_iter()
+                .map(|item| (item.path, item.title))
+                .collect::<Vec<_>>(),
+            target,
+            relative,
+            force,
+        )
+    }
+
+    pub fn export_items(
+        &self,
+        items: &[PlaylistItemInput],
+        target: &Path,
+        relative: bool,
+        force: bool,
+    ) -> Result<PlaylistExportResult> {
+        self.write_m3u(
+            &items
+                .iter()
+                .map(|item| (item.path.clone(), item.title.clone()))
+                .collect::<Vec<_>>(),
+            target,
+            relative,
+            force,
+        )
+    }
+
+    fn write_m3u(
+        &self,
+        items: &[(String, String)],
+        target: &Path,
+        relative: bool,
+        force: bool,
+    ) -> Result<PlaylistExportResult> {
         if target.exists() && !force {
             return Err(anyhow!("target exists: {}", target.display()));
         }
@@ -270,20 +341,20 @@ impl Store {
         let mut body = String::from("#EXTM3U\n");
         let mut missing = Vec::new();
         let mut count = 0;
-        for item in playlist.items {
-            let path = Path::new(&item.path);
+        for (path, title) in items {
+            let path = Path::new(path);
             if !path.is_file() {
-                missing.push(item.path);
+                missing.push(path.to_string_lossy().to_string());
                 continue;
             }
             let display = if relative {
                 path.strip_prefix(parent)
                     .map(|path| path.to_string_lossy().to_string())
-                    .unwrap_or_else(|_| item.path.clone())
+                    .unwrap_or_else(|_| path.to_string_lossy().to_string())
             } else {
-                item.path.clone()
+                path.to_string_lossy().to_string()
             };
-            body.push_str(&format!("#EXTINF:-1,{}\n{}\n", item.title, display));
+            body.push_str(&format!("#EXTINF:-1,{title}\n{display}\n"));
             count += 1;
         }
         std::fs::write(target, body)?;
@@ -424,6 +495,50 @@ mod tests {
             store.playlist(playlist.id).unwrap().items[0].title,
             "Edited title"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn saves_queue_snapshots_with_titles_and_exports_current_items() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "sirius-video-store-queue-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let first = root.join("one.mp3");
+        let second = root.join("two.flac");
+        std::fs::write(&first, b"one").unwrap();
+        std::fs::write(&second, b"two").unwrap();
+        let store = Store::open(&root.join("video.db")).unwrap();
+        let items = vec![
+            PlaylistItemInput {
+                path: first.to_string_lossy().to_string(),
+                title: "First title".to_string(),
+                duration_ms: 1000,
+            },
+            PlaylistItemInput {
+                path: second.to_string_lossy().to_string(),
+                title: "Second title".to_string(),
+                duration_ms: 2000,
+            },
+        ];
+        let playlist = store.create_playlist_from_items("Saved queue", &items).unwrap();
+        assert_eq!(playlist.items.len(), 2);
+        assert_eq!(playlist.items[0].title, "First title");
+        assert_eq!(playlist.items[1].position, 1);
+
+        let exported = root.join("queue.m3u8");
+        let result = store
+            .export_items(&items, &exported, false, true)
+            .unwrap();
+        assert_eq!(result.count, 2);
+        let body = std::fs::read_to_string(&exported).unwrap();
+        assert!(body.contains("#EXTINF:-1,First title\n"));
+        assert!(body.contains(&second.to_string_lossy().to_string()));
         let _ = std::fs::remove_dir_all(root);
     }
 }

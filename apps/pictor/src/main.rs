@@ -80,6 +80,9 @@ struct Ui {
     tracks: gtk::Box,
     playlist_panel: gtk::Box,
     playlist_toggle: gtk::ToggleButton,
+    playlist_save: gtk::Button,
+    playlist_clear: gtk::Button,
+    playlist_export: gtk::Button,
     panels_hidden: Cell<bool>,
     idle_inhibitor: RefCell<Option<IdleInhibitor>>,
     player: RefCell<LocalPlayer>,
@@ -474,7 +477,35 @@ fn build_ui(app: &adw::Application) {
     scrolled.set_child(Some(&playlist));
     let list_heading = gtk::Label::new(Some("Playlist"));
     list_heading.set_xalign(0.0);
+    list_heading.set_hexpand(true);
     list_heading.add_css_class("heading");
+    let playlist_save = gtk::Button::with_label("Save");
+    playlist_save.set_tooltip_text(Some("Save the current queue as a playlist"));
+    playlist_save.set_sensitive(false);
+    let playlist_clear = gtk::Button::with_label("Clear");
+    playlist_clear.set_tooltip_text(Some("Clear the playlist and stop playback"));
+    playlist_clear.set_sensitive(false);
+    let playlist_export = gtk::Button::with_label("Export playlist…");
+    playlist_export.set_sensitive(false);
+    let playlist_overflow_content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    playlist_overflow_content.set_margin_top(6);
+    playlist_overflow_content.set_margin_bottom(6);
+    playlist_overflow_content.set_margin_start(6);
+    playlist_overflow_content.set_margin_end(6);
+    let playlist_library = gtk::Button::with_label("Open in Library");
+    playlist_overflow_content.append(&playlist_export);
+    playlist_overflow_content.append(&playlist_library);
+    let playlist_overflow_popover = gtk::Popover::new();
+    playlist_overflow_popover.set_child(Some(&playlist_overflow_content));
+    let playlist_overflow = gtk::MenuButton::new();
+    playlist_overflow.set_icon_name("open-menu-symbolic");
+    playlist_overflow.set_tooltip_text(Some("More playlist actions"));
+    playlist_overflow.set_popover(Some(&playlist_overflow_popover));
+    let playlist_header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    playlist_header.append(&list_heading);
+    playlist_header.append(&playlist_save);
+    playlist_header.append(&playlist_clear);
+    playlist_header.append(&playlist_overflow);
 
     let status = gtk::Label::new(Some(""));
     status.set_xalign(0.0);
@@ -498,7 +529,7 @@ fn build_ui(app: &adw::Application) {
     let playlist_panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
     playlist_panel.set_vexpand(true);
     playlist_panel.set_visible(false);
-    playlist_panel.append(&list_heading);
+    playlist_panel.append(&playlist_header);
     playlist_panel.append(&scrolled);
     content.append(&playlist_panel);
     content.append(&status);
@@ -534,6 +565,9 @@ fn build_ui(app: &adw::Application) {
         tracks,
         playlist_panel,
         playlist_toggle: playlist_toggle.clone(),
+        playlist_save: playlist_save.clone(),
+        playlist_clear: playlist_clear.clone(),
+        playlist_export: playlist_export.clone(),
         panels_hidden: Cell::new(false),
         idle_inhibitor: RefCell::new(None),
         player: RefCell::new(local_player),
@@ -588,6 +622,7 @@ fn build_ui(app: &adw::Application) {
     wire_tracks(&ui);
     wire_playback_extras(&ui, &load_subtitle);
     wire_library(&ui, &library_button);
+    wire_playlist_controls(&ui, &playlist_library, &playlist_overflow_popover);
     let full_ui = ui.clone();
     window.connect_fullscreened_notify(move |_| {
         show_panels(&full_ui, true);
@@ -783,6 +818,171 @@ fn wire_open(ui: &Rc<Ui>, open_files: &gtk::Button) {
 fn wire_library(ui: &Rc<Ui>, button: &gtk::Button) {
     let u = ui.clone();
     button.connect_clicked(move |_| open_library_window(&u));
+}
+
+fn wire_playlist_controls(ui: &Rc<Ui>, open_library: &gtk::Button, popover: &gtk::Popover) {
+    let u = ui.clone();
+    ui.playlist_save
+        .connect_clicked(move |_| prompt_save_playlist(&u));
+    let u = ui.clone();
+    ui.playlist_clear
+        .connect_clicked(move |_| clear_main_playlist(&u));
+    let u = ui.clone();
+    let close_popover = popover.clone();
+    ui.playlist_export.connect_clicked(move |_| {
+        close_popover.popdown();
+        export_main_playlist(&u);
+    });
+    let u = ui.clone();
+    let close_popover = popover.clone();
+    open_library.connect_clicked(move |_| {
+        close_popover.popdown();
+        open_library_window(&u);
+    });
+}
+
+fn queue_snapshot(queue: &[PlaylistItem]) -> Vec<PlaylistItemInput> {
+    queue
+        .iter()
+        .map(|item| PlaylistItemInput {
+            path: item.path.clone(),
+            title: item.title.clone(),
+            duration_ms: item.duration_ms,
+        })
+        .collect()
+}
+
+fn prompt_save_playlist(ui: &Rc<Ui>) {
+    let items = ui.queue.borrow().clone();
+    if items.is_empty() {
+        ui.status.set_text("Playlist is empty");
+        return;
+    }
+    let snapshot = queue_snapshot(&items);
+    let dialog_window = gtk::Window::builder()
+        .title("Save playlist")
+        .transient_for(&ui.window)
+        .modal(true)
+        .default_width(380)
+        .build();
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    box_.set_margin_top(16);
+    box_.set_margin_bottom(16);
+    box_.set_margin_start(16);
+    box_.set_margin_end(16);
+    let label = gtk::Label::new(Some("Playlist name"));
+    label.set_xalign(0.0);
+    let entry = gtk::Entry::new();
+    entry.set_placeholder_text(Some("Playlist name"));
+    entry.set_activates_default(true);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    let save = gtk::Button::with_label("Save");
+    save.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&save);
+    box_.append(&label);
+    box_.append(&entry);
+    box_.append(&buttons);
+    dialog_window.set_child(Some(&box_));
+    dialog_window.set_default_widget(Some(&save));
+    let close_dialog = dialog_window.clone();
+    cancel.connect_clicked(move |_| close_dialog.close());
+    let save_ui = ui.clone();
+    let save_entry = entry.clone();
+    let save_dialog = dialog_window.clone();
+    save.connect_clicked(move |_| {
+        let name = save_entry.text().to_string();
+        if name.trim().is_empty() {
+            save_ui.status.set_text("Enter a playlist name");
+            return;
+        }
+        let params = PlaylistCreateFromItemsParams {
+            name: name.clone(),
+            items: snapshot.clone(),
+        };
+        match save_ui
+            .client
+            .call::<PlaylistCreateFromItemsResult>("playlist.create_from_items", &params)
+        {
+            Ok(playlist) => {
+                save_ui.status.set_text(&format!(
+                    "Saved playlist “{}” ({} item(s))",
+                    playlist.name,
+                    playlist.items.len()
+                ));
+                save_dialog.close();
+            }
+            Err(error) => save_ui
+                .status
+                .set_text(&format!("Save playlist failed: {error}")),
+        }
+    });
+    dialog_window.present();
+}
+
+fn export_main_playlist(ui: &Rc<Ui>) {
+    let items = ui.queue.borrow().clone();
+    if items.is_empty() {
+        ui.status.set_text("Playlist is empty");
+        return;
+    }
+    let snapshot = queue_snapshot(&items);
+    let dialog = gtk::FileDialog::new();
+    dialog.set_title("Export playlist as M3U8");
+    dialog.set_initial_name(Some("playlist.m3u8"));
+    if let Some(directory) = last_directory(ui) {
+        dialog.set_initial_folder(Some(&gtk::gio::File::for_path(&directory)));
+    }
+    let parent = ui.window.clone();
+    let ui = ui.clone();
+    dialog.save(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
+        let Ok(file) = result else { return };
+        let Some(path) = file.path() else { return };
+        if let Some(parent) = path.parent() {
+            remember_directory(&ui, parent);
+        }
+        match ui.client.call::<PlaylistExportItemsResult>(
+            "playlist.export_items",
+            &PlaylistExportItemsParams {
+                items: snapshot.clone(),
+                path: path.to_string_lossy().to_string(),
+                relative: Some(true),
+                force: Some(true),
+            },
+        ) {
+            Ok(result) => {
+                if result.missing.is_empty() {
+                    ui.status
+                        .set_text(&format!("Exported {} item(s)", result.count));
+                } else {
+                    ui.status.set_text(&format!(
+                        "Exported {} item(s); {} missing",
+                        result.count,
+                        result.missing.len()
+                    ));
+                }
+            }
+            Err(error) => ui.status.set_text(&format!("Export failed: {error}")),
+        }
+    });
+}
+
+fn clear_main_playlist(ui: &Rc<Ui>) {
+    let has_items = !ui.queue.borrow().is_empty();
+    if !has_items {
+        return;
+    }
+    save_resume(ui);
+    let _ = ui.player.borrow_mut().stop();
+    ui.queue.borrow_mut().clear();
+    ui.queue_index.set(0);
+    ui.eos_handled.set(false);
+    ui.header_title.set_text("Nothing playing");
+    ui.queue_indicator.set_text("");
+    refresh_main_playlist(ui);
+    ui.status.set_text("Playlist cleared");
 }
 
 fn wire_devices(ui: &Rc<Ui>) {
@@ -1879,6 +2079,10 @@ fn track_row(
 fn refresh_main_playlist(ui: &Rc<Ui>) {
     clear_list(&ui.playlist);
     let items = ui.queue.borrow().clone();
+    let has_items = !items.is_empty();
+    ui.playlist_save.set_sensitive(has_items);
+    ui.playlist_clear.set_sensitive(has_items);
+    ui.playlist_export.set_sensitive(has_items);
     for (index, item) in items.iter().enumerate() {
         ui.playlist
             .append(&track_row(ui, Path::new(&item.path), &item.title, index));

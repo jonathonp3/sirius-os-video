@@ -185,6 +185,22 @@ pub struct PlaylistCreateParams {
 }
 
 pub type PlaylistCreateResult = PlaylistGetResult;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistItemInput {
+    pub path: String,
+    pub title: String,
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistCreateFromItemsParams {
+    pub name: String,
+    pub items: Vec<PlaylistItemInput>,
+}
+
+pub type PlaylistCreateFromItemsResult = PlaylistGetResult;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaylistRenameRequest {
     pub id: i64,
@@ -227,6 +243,16 @@ pub struct PlaylistExportParams {
     pub relative: Option<bool>,
     pub force: Option<bool>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistExportItemsParams {
+    pub items: Vec<PlaylistItemInput>,
+    pub path: String,
+    pub relative: Option<bool>,
+    pub force: Option<bool>,
+}
+
+pub type PlaylistExportItemsResult = PlaylistExportResult;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaylistImportParams {
