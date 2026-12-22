@@ -42,6 +42,7 @@ Updated 2026-12-22. This is the running list of unfinished work and follow-ups.
 - [x] Activating Pictor while open presents the existing window.
 - [x] Show album art from embedded tags and folder images, with optional online art-only download and caching.
 - [x] Add playlist Property & Tags editing, update stored playlist titles, and keep music playing in the tray when the window closes.
+- [x] Append newly opened files to the current playlist without interrupting playback, and make main-playlist rows play in place.
 
 ## Settings and desktop integration
 

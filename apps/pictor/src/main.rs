@@ -1823,7 +1823,12 @@ fn track_title(path: &std::path::Path) -> String {
         })
 }
 
-fn track_row(ui: &Rc<Ui>, path: &std::path::Path, title: &str) -> gtk::ListBoxRow {
+fn track_row(
+    ui: &Rc<Ui>,
+    path: &std::path::Path,
+    title: &str,
+    queue_index: usize,
+) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     let label = gtk::Label::new(Some(title));
     label.set_xalign(0.0);
@@ -1831,10 +1836,9 @@ fn track_row(ui: &Rc<Ui>, path: &std::path::Path, title: &str) -> gtk::ListBoxRo
     let path = path.to_path_buf();
     let ui = ui.clone();
     let ui_click = ui.clone();
-    let path_click = path.clone();
     let click = gtk::GestureClick::new();
     click.connect_released(move |_, _, _, _| {
-        open_file(&ui_click, &path_click);
+        play_queue_index(&ui_click, queue_index);
     });
     row.add_controller(click);
     let ui_menu = ui.clone();
@@ -1851,9 +1855,8 @@ fn track_row(ui: &Rc<Ui>, path: &std::path::Path, title: &str) -> gtk::ListBoxRo
         menu.set_margin_end(6);
         let play = gtk::Button::with_label("Play");
         let play_ui = ui_menu.clone();
-        let play_path = path_menu.clone();
         play.connect_clicked(move |_| {
-            open_file(&play_ui, &play_path);
+            play_queue_index(&play_ui, queue_index);
         });
         let properties = gtk::Button::with_label("Properties & Tags…");
         let properties_ui = ui_menu.clone();
@@ -1876,10 +1879,24 @@ fn track_row(ui: &Rc<Ui>, path: &std::path::Path, title: &str) -> gtk::ListBoxRo
 fn refresh_main_playlist(ui: &Rc<Ui>) {
     clear_list(&ui.playlist);
     let items = ui.queue.borrow().clone();
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         ui.playlist
-            .append(&track_row(ui, Path::new(&item.path), &item.title));
+            .append(&track_row(ui, Path::new(&item.path), &item.title, index));
     }
+}
+
+fn play_queue_index(ui: &Rc<Ui>, index: usize) {
+    let path = ui
+        .queue
+        .borrow()
+        .get(index)
+        .map(|item| PathBuf::from(&item.path));
+    let Some(path) = path else {
+        return;
+    };
+    ui.queue_index.set(index);
+    ui.eos_handled.set(false);
+    open_path(ui, &path);
 }
 
 fn open_playlist_entry(ui: &Rc<Ui>, playlist_id: i64, index: usize) {
@@ -1932,10 +1949,20 @@ fn wire_queue(ui: &Rc<Ui>) {
     ui.next.connect_clicked(move |_| play_step(&u, 1, true));
 }
 
-fn open_file(ui: &Rc<Ui>, path: &std::path::Path) {
-    ui.queue.borrow_mut().clear();
-    ui.queue_index.set(0);
+fn open_file_append(ui: &Rc<Ui>, path: &std::path::Path) {
+    let mut queue = ui.queue.borrow_mut();
+    let index = queue.len();
+    queue.push(PlaylistItem {
+        entry_id: index as i64,
+        position: index as i64,
+        path: path.to_string_lossy().to_string(),
+        title: track_title(path),
+        duration_ms: 0,
+    });
+    drop(queue);
+    ui.queue_index.set(index);
     ui.eos_handled.set(false);
+    refresh_main_playlist(ui);
     open_path(ui, path);
 }
 
@@ -1984,26 +2011,43 @@ fn open_paths(ui: &Rc<Ui>, paths: &[PathBuf]) {
     if paths.is_empty() {
         return;
     }
-    clear_list(&ui.playlist);
+    let base = ui.queue.borrow().len();
+    let active = matches!(
+        ui.player.borrow().state().state.as_str(),
+        "playing" | "paused"
+    );
+    let starts_playback = base == 0 || !active;
     let items: Vec<PlaylistItem> = paths
         .iter()
         .enumerate()
         .map(|(index, path)| PlaylistItem {
-            entry_id: index as i64,
-            position: index as i64,
+            entry_id: (base + index) as i64,
+            position: (base + index) as i64,
             path: path.to_string_lossy().to_string(),
             title: track_title(path),
             duration_ms: 0,
         })
         .collect();
-    *ui.queue.borrow_mut() = items;
-    ui.queue_index.set(0);
+    if base == 0 {
+        *ui.queue.borrow_mut() = items;
+        ui.queue_index.set(0);
+    } else {
+        ui.queue.borrow_mut().extend(items);
+        if starts_playback {
+            ui.queue_index.set(base);
+        }
+    }
     ui.eos_handled.set(false);
     refresh_main_playlist(ui);
     if let Some(parent) = paths[0].parent() {
         remember_directory(ui, parent);
     }
-    open_path(ui, &paths[0]);
+    if starts_playback {
+        open_path(ui, &paths[0]);
+    } else {
+        ui.status
+            .set_text(&format!("Added {} item(s) to playlist", paths.len()));
+    }
 }
 
 fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
@@ -3019,7 +3063,7 @@ fn library_item_row(
         } else if let Some(id) = playlist_id {
             open_playlist_entry(&ui_left, id, playlist_index);
         } else if is_media {
-            open_file(&ui_left, std::path::Path::new(&path_left));
+            open_file_append(&ui_left, std::path::Path::new(&path_left));
         }
         content_left.grab_focus();
     });
@@ -3059,7 +3103,7 @@ fn library_item_row(
         let play_ui = ui_right.clone();
         let play_path = path_right.clone();
         play.connect_clicked(move |_| {
-            open_file(&play_ui, std::path::Path::new(&play_path));
+            open_file_append(&play_ui, std::path::Path::new(&play_path));
         });
         menu.append(&play);
         if !is_dir {
