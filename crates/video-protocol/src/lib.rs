@@ -215,6 +215,12 @@ pub struct PlaylistReorderParams {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistUpdateTitleParams {
+    pub path: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaylistExportParams {
     pub id: i64,
     pub path: String,

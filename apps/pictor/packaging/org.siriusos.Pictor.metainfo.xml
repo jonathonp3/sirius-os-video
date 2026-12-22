@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.12" date="2026-12-22">
+      <description><p>Display embedded, folder, and optional online album art; edit music tags from playlist and library Properties &amp; Tags; keep music playing in the tray when the window closes.</p></description>
+    </release>
     <release version="0.8.11" date="2026-12-20">
       <description><p>Use Pictor's installed desktop entry for the Settings default video player action, so the MIME associations target Pictor correctly.</p></description>
     </release>

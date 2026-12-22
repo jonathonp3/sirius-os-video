@@ -1,6 +1,6 @@
 # Pictor / Sirius OS Video backlog
 
-Updated 2026-12-17. This is the running list of unfinished work and follow-ups.
+Updated 2026-12-22. This is the running list of unfinished work and follow-ups.
 
 ## Playback
 
@@ -40,13 +40,15 @@ Updated 2026-12-17. This is the running list of unfinished work and follow-ups.
 - [x] Add a header toggle to show/hide the main playlist.
 - [x] F10/H, Hide panels button, or video double-click toggles all panels; hidden panels stay hidden until toggled.
 - [x] Activating Pictor while open presents the existing window.
+- [x] Show album art from embedded tags and folder images, with optional online art-only download and caching.
+- [x] Add playlist Property & Tags editing, update stored playlist titles, and keep music playing in the tray when the window closes.
 
 ## Settings and desktop integration
 
 - [x] Remember the last file/folder directory across launches.
 - [x] Settings dialog for volume, resume behavior, window size and output device.
 - [x] Window-size persistence with a Remember window size setting.
-- [x] Tray icon with Show/Hide/Quit; window close quits by default, close-to-tray is optional.
+- [x] Tray icon with Show/Hide/Quit; window close keeps music playing in the tray, with an optional close-to-tray setting for other media.
 - [x] Add MPRIS media keys and now-playing metadata.
 - [x] Add desktop file MIME associations (verify in GNOME Files).
 - [ ] Verify Pictor appears in the GNOME app grid after Gearlever integration.

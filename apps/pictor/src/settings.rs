@@ -127,6 +127,35 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
     }
 
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    content.append(&section("ALBUM ART"));
+    let download_art = gtk::Switch::new();
+    download_art.set_active(ui.download_album_art.get());
+    download_art.set_halign(gtk::Align::End);
+    content.append(&row("Download missing album art", &download_art));
+    let art_note = gtk::Label::new(Some(
+        "When no embedded or folder cover exists, Pictor looks up album art online and caches the image locally. Only album art is downloaded; audio tags are not changed automatically.",
+    ));
+    art_note.set_xalign(0.0);
+    art_note.set_wrap(true);
+    art_note.add_css_class("dim-label");
+    content.append(&art_note);
+    {
+        let u = ui.clone();
+        download_art.connect_active_notify(move |switch| {
+            let enabled = switch.is_active();
+            u.download_album_art.set(enabled);
+            set_setting(
+                &u.client,
+                "download_album_art",
+                if enabled { "1" } else { "0" },
+            );
+            if enabled {
+                refresh_current_album_art(&u);
+            }
+        });
+    }
+
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     content.append(&section("SUBTITLES"));
     let auto_load_subtitles = gtk::Switch::new();
     auto_load_subtitles.set_active(ui.auto_load_subtitles.get());
@@ -249,7 +278,7 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     content.append(&section("DESKTOP"));
     let integration = gtk::Label::new(Some(if ui.tray_ready {
-        "Tray icon active. Closing the window quits Pictor unless Close window to tray is enabled."
+        "Tray icon active. Closing the window while music is playing keeps it running in the tray. Other windows quit unless Close window to tray is enabled."
     } else {
         "Tray unavailable; closing the window quits Pictor."
     }));

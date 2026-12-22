@@ -16,6 +16,8 @@ mpris-server = { version = "0.11", features = ["tokio"] }
 tokio = { version = "1", features = ["rt", "time", "macros"] }
 anyhow = "1"
 serde_json = "1"
+lofty = "0.20"
+ureq = { version = "2", features = ["json"] }
 sirius-video-client = { path = "../../crates/video-client" }
 sirius-video-protocol = { path = "../../crates/video-protocol" }
 sirius-video-tray = { path = "../../crates/video-tray" }

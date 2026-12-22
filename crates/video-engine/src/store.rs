@@ -233,6 +233,16 @@ impl Store {
         self.playlist(id)
     }
 
+    pub fn update_title_for_path(&self, path: &str, title: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .execute(
+                "UPDATE playlist_items SET title = ?1 WHERE path = ?2",
+                params![title, path],
+            )?
+            > 0)
+    }
+
     fn reorder_positions(&self, id: i64) -> Result<()> {
         let items = self.playlist(id)?.items;
         for (position, item) in items.iter().enumerate() {
@@ -384,5 +394,36 @@ mod tests {
         assert!(is_media(Path::new("track.alac")));
         assert!(is_media(Path::new("track.m4a")));
         assert!(!is_media(Path::new("notes.txt")));
+    }
+
+    #[test]
+    fn updates_stored_playlist_titles_for_a_path() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "sirius-video-store-title-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let media = root.join("track.mp3");
+        std::fs::write(&media, b"placeholder").unwrap();
+        let store = Store::open(&root.join("video.db")).unwrap();
+        let playlist = store.create_playlist("Music").unwrap();
+        let playlist = store
+            .add_items(playlist.id, &[media.to_string_lossy().to_string()])
+            .unwrap();
+        assert_eq!(playlist.items[0].title, "track.mp3");
+        assert!(
+            store
+                .update_title_for_path(&media.to_string_lossy(), "Edited title")
+                .unwrap()
+        );
+        assert_eq!(
+            store.playlist(playlist.id).unwrap().items[0].title,
+            "Edited title"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }

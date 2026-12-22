@@ -21,6 +21,7 @@ thread_local! {
 
 mod player;
 use player::{ActiveDecoder, Chapter, DecodeMode, LocalPlayer, SubtitleStyle, apply_decode_mode};
+mod metadata;
 mod mpris;
 use mpris::{Command as MprisCommand, MprisSnapshot};
 mod idle;
@@ -72,6 +73,8 @@ struct Ui {
     window: adw::ApplicationWindow,
     header_bar: adw::HeaderBar,
     video: gtk::Picture,
+    album_art: gtk::Picture,
+    album_art_placeholder: gtk::Box,
     panel_rows_scroll: gtk::ScrolledWindow,
     controls: gtk::Box,
     tracks: gtk::Box,
@@ -111,9 +114,11 @@ struct Ui {
     inhibit: Rc<RefCell<bool>>,
     media_tags: RefCell<MediaTags>,
     current_media: RefCell<Option<MediaInfo>>,
+    current_path: RefCell<Option<PathBuf>>,
     remember_window: Rc<Cell<bool>>,
     resume_enabled: Rc<Cell<bool>>,
     close_to_tray: Rc<Cell<bool>>,
+    download_album_art: Rc<Cell<bool>>,
     decode_mode: Rc<Cell<DecodeMode>>,
     auto_load_subtitles: Rc<Cell<bool>>,
     tray_ready: bool,
@@ -186,6 +191,7 @@ fn build_ui(app: &adw::Application) {
     let resume_enabled = setting_bool(&client, "resume_enabled", true);
     let remember_window = setting_bool(&client, "remember_window", true);
     let close_to_tray = setting_bool(&client, "close_to_tray", false);
+    let download_album_art = setting_bool(&client, "download_album_art", true);
     let decode_mode = DecodeMode::from_setting(setting_string(&client, "decode_mode").as_deref());
     apply_decode_mode(decode_mode);
     let auto_load_subtitles = setting_bool(&client, "auto_load_subtitles", true);
@@ -307,6 +313,28 @@ fn build_ui(app: &adw::Application) {
     video.set_hexpand(true);
     video.add_css_class("video-surface");
     video.set_can_shrink(true);
+    let album_art = gtk::Picture::new();
+    album_art.set_content_fit(gtk::ContentFit::Contain);
+    album_art.set_vexpand(true);
+    album_art.set_hexpand(true);
+    album_art.set_can_shrink(true);
+    album_art.set_visible(false);
+    let album_art_placeholder = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    album_art_placeholder.set_halign(gtk::Align::Center);
+    album_art_placeholder.set_valign(gtk::Align::Center);
+    album_art_placeholder.set_visible(false);
+    let placeholder_icon = gtk::Image::from_icon_name("audio-x-generic-symbolic");
+    placeholder_icon.set_pixel_size(96);
+    let placeholder_label = gtk::Label::new(Some("No album art"));
+    placeholder_label.add_css_class("dim-label");
+    album_art_placeholder.append(&placeholder_icon);
+    album_art_placeholder.append(&placeholder_label);
+    let media_overlay = gtk::Overlay::new();
+    media_overlay.set_vexpand(true);
+    media_overlay.set_hexpand(true);
+    media_overlay.set_child(Some(&video));
+    media_overlay.add_overlay(&album_art);
+    media_overlay.add_overlay(&album_art_placeholder);
 
     let sink = match gst::ElementFactory::make("gtk4paintablesink")
         .name("pictor-sink")
@@ -465,7 +493,7 @@ fn build_ui(app: &adw::Application) {
     panel_rows_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
     panel_rows_scroll.set_propagate_natural_height(true);
     panel_rows_scroll.set_child(Some(&panel_rows));
-    content.append(&video);
+    content.append(&media_overlay);
     content.append(&panel_rows_scroll);
     let playlist_panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
     playlist_panel.set_vexpand(true);
@@ -499,6 +527,8 @@ fn build_ui(app: &adw::Application) {
         window: window.clone(),
         header_bar: header_bar.clone(),
         video: video.clone(),
+        album_art,
+        album_art_placeholder,
         panel_rows_scroll: panel_rows_scroll.clone(),
         controls,
         tracks,
@@ -538,9 +568,11 @@ fn build_ui(app: &adw::Application) {
         inhibit: Rc::new(RefCell::new(false)),
         media_tags: RefCell::new(MediaTags::default()),
         current_media: RefCell::new(None),
+        current_path: RefCell::new(None),
         remember_window: remember_window_flag,
         resume_enabled: Rc::new(Cell::new(resume_enabled)),
         close_to_tray: Rc::new(Cell::new(close_to_tray)),
+        download_album_art: Rc::new(Cell::new(download_album_art)),
         decode_mode: Rc::new(Cell::new(decode_mode)),
         auto_load_subtitles: Rc::new(Cell::new(auto_load_subtitles)),
         tray_ready,
@@ -633,7 +665,7 @@ fn build_ui(app: &adw::Application) {
     window.connect_close_request(move |_| {
         save_resume(&close_ui);
         if close_ui.tray_ready {
-            if !close_ui.close_to_tray.get() {
+            if !close_ui.close_to_tray.get() && !audio_playback_active(&close_ui) {
                 let _: Result<OkResult, _> = close_client.call("system.shutdown", &EmptyParams {});
                 return glib::Propagation::Proceed;
             }
@@ -809,6 +841,168 @@ fn show_about(parent: &adw::ApplicationWindow) {
     content.append(&version);
     content.append(&comment);
     window.set_child(Some(&content));
+    window.present();
+}
+
+fn tag_entry(value: &str) -> gtk::Entry {
+    let entry = gtk::Entry::new();
+    entry.set_text(value);
+    entry.set_hexpand(true);
+    entry
+}
+
+fn show_tag_editor(ui: &Rc<Ui>, path: &Path, on_saved: Option<Rc<dyn Fn()>>) {
+    let window = gtk::Window::builder()
+        .title("Properties & tags")
+        .transient_for(&ui.window)
+        .default_width(540)
+        .build();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_margin_top(16);
+    content.set_margin_bottom(16);
+    content.set_margin_start(16);
+    content.set_margin_end(16);
+    let path_label = gtk::Label::new(Some(&path.to_string_lossy()));
+    path_label.set_xalign(0.0);
+    path_label.set_wrap(true);
+    path_label.set_selectable(true);
+    content.append(&path_label);
+    let size = std::fs::metadata(path)
+        .map(|metadata| format_size(metadata.len()))
+        .unwrap_or_else(|_| "—".into());
+    let file_info = gtk::Label::new(Some(&format!("File size: {size}")));
+    file_info.set_xalign(0.0);
+    file_info.add_css_class("dim-label");
+    content.append(&file_info);
+    let initial = match metadata::read_tag_fields(path) {
+        Ok(fields) => fields,
+        Err(error) => {
+            let warning = gtk::Label::new(Some(&format!("Could not read existing tags: {error}")));
+            warning.set_xalign(0.0);
+            warning.set_wrap(true);
+            warning.add_css_class("dim-label");
+            content.append(&warning);
+            metadata::TagFields::default()
+        }
+    };
+    let title_entry = tag_entry(&initial.title);
+    let artist_entry = tag_entry(&initial.artist);
+    let album_entry = tag_entry(&initial.album);
+    let album_artist_entry = tag_entry(&initial.album_artist);
+    let track_entry = tag_entry(&initial.track_no);
+    let disc_entry = tag_entry(&initial.disc_no);
+    let year_entry = tag_entry(&initial.year);
+    let genre_entry = tag_entry(&initial.genre);
+    let grid = gtk::Grid::new();
+    grid.set_row_spacing(8);
+    grid.set_column_spacing(12);
+    for (row, (label, entry)) in [
+        ("Title", title_entry.clone()),
+        ("Artist", artist_entry.clone()),
+        ("Album", album_entry.clone()),
+        ("Album artist", album_artist_entry.clone()),
+        ("Track number", track_entry.clone()),
+        ("Disc number", disc_entry.clone()),
+        ("Year", year_entry.clone()),
+        ("Genre", genre_entry.clone()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let label = gtk::Label::new(Some(label));
+        label.set_xalign(0.0);
+        label.add_css_class("dim-label");
+        grid.attach(&label, 0, row as i32, 1, 1);
+        grid.attach(&entry, 1, row as i32, 1, 1);
+    }
+    content.append(&grid);
+    let note = gtk::Label::new(Some(
+        "Tags are written to this media file. Playlist titles are updated automatically.",
+    ));
+    note.set_xalign(0.0);
+    note.set_wrap(true);
+    note.add_css_class("dim-label");
+    content.append(&note);
+    let error = gtk::Label::new(None);
+    error.set_xalign(0.0);
+    error.set_wrap(true);
+    error.set_visible(false);
+    content.append(&error);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label("Cancel");
+    let save = gtk::Button::with_label("Save tags");
+    save.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&save);
+    content.append(&buttons);
+    window.set_child(Some(&content));
+
+    let window_cancel = window.clone();
+    cancel.connect_clicked(move |_| window_cancel.close());
+    let ui_save = ui.clone();
+    let path_save = path.to_path_buf();
+    let window_save = window.clone();
+    let error_save = error.clone();
+    let on_saved_save = on_saved.clone();
+    save.connect_clicked(move |_| {
+        let fields = metadata::TagFields {
+            title: title_entry.text().to_string(),
+            artist: artist_entry.text().to_string(),
+            album: album_entry.text().to_string(),
+            album_artist: album_artist_entry.text().to_string(),
+            track_no: track_entry.text().to_string(),
+            disc_no: disc_entry.text().to_string(),
+            year: year_entry.text().to_string(),
+            genre: genre_entry.text().to_string(),
+        };
+        if let Err(error) = metadata::write_tag_fields(&path_save, &fields) {
+            error_save.set_text(&format!("Could not save tags: {error}"));
+            error_save.set_visible(true);
+            return;
+        }
+        let path_text = path_save.to_string_lossy().to_string();
+        let display_title = if fields.title.trim().is_empty() {
+            path_save
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string()
+        } else {
+            fields.title.trim().to_string()
+        };
+        let _: Result<serde_json::Value, _> = ui_save.client.call(
+            "playlist.update_title",
+            &PlaylistUpdateTitleParams {
+                path: path_text.clone(),
+                title: display_title.clone(),
+            },
+        );
+        if ui_save.current_path.borrow().as_deref() == Some(path_save.as_path()) {
+            refresh_current_metadata(&ui_save, &path_save);
+        }
+        let mut queue_changed = false;
+        for item in ui_save.queue.borrow_mut().iter_mut() {
+            if item.path == path_text {
+                item.title = display_title.clone();
+                queue_changed = true;
+            }
+        }
+        if queue_changed {
+            refresh_main_playlist(&ui_save);
+        }
+        if let Some(callback) = &on_saved_save {
+            callback();
+        }
+        ui_save.status.set_text(&format!(
+            "Saved tags for {}",
+            path_save
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        ));
+        window_save.close();
+    });
     window.present();
 }
 
@@ -1014,6 +1208,13 @@ fn show_media_details(ui: &Rc<Ui>) {
             }
             content.append(&tag_grid);
         }
+        let edit_tags = gtk::Button::with_label("Edit tags…");
+        let ui_edit = ui.clone();
+        let path_edit = path.clone();
+        edit_tags.connect_clicked(move |_| {
+            show_tag_editor(&ui_edit, &path_edit, None);
+        });
+        content.append(&edit_tags);
     } else {
         let empty = gtk::Label::new(Some(
             "No media loaded. Open a video or audio file to inspect its codecs and tags.",
@@ -1609,21 +1810,76 @@ fn jump_chapter(ui: &Rc<Ui>, delta: isize) {
     }
 }
 
-fn track_row(ui: &Rc<Ui>, path: &std::path::Path) -> gtk::ListBoxRow {
+fn track_title(path: &std::path::Path) -> String {
+    metadata::read_tag_fields(path)
+        .ok()
+        .map(|fields| fields.title.trim().to_string())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string()
+        })
+}
+
+fn track_row(ui: &Rc<Ui>, path: &std::path::Path, title: &str) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
-    let label = gtk::Label::new(Some(
-        &path.file_name().unwrap_or_default().to_string_lossy(),
-    ));
+    let label = gtk::Label::new(Some(title));
     label.set_xalign(0.0);
     row.set_child(Some(&label));
     let path = path.to_path_buf();
     let ui = ui.clone();
+    let ui_click = ui.clone();
+    let path_click = path.clone();
     let click = gtk::GestureClick::new();
     click.connect_released(move |_, _, _, _| {
-        open_file(&ui, &path);
+        open_file(&ui_click, &path_click);
     });
     row.add_controller(click);
+    let ui_menu = ui.clone();
+    let path_menu = path.clone();
+    let row_menu = row.clone();
+    let right = gtk::GestureClick::new();
+    right.set_button(3);
+    right.connect_pressed(move |_, _, _, _| {
+        let popover = gtk::Popover::new();
+        let menu = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        menu.set_margin_top(6);
+        menu.set_margin_bottom(6);
+        menu.set_margin_start(6);
+        menu.set_margin_end(6);
+        let play = gtk::Button::with_label("Play");
+        let play_ui = ui_menu.clone();
+        let play_path = path_menu.clone();
+        play.connect_clicked(move |_| {
+            open_file(&play_ui, &play_path);
+        });
+        let properties = gtk::Button::with_label("Properties & Tags…");
+        let properties_ui = ui_menu.clone();
+        let properties_path = path_menu.clone();
+        let properties_popover = popover.clone();
+        properties.connect_clicked(move |_| {
+            properties_popover.popdown();
+            show_tag_editor(&properties_ui, &properties_path, None);
+        });
+        menu.append(&play);
+        menu.append(&properties);
+        popover.set_child(Some(&menu));
+        popover.set_parent(&row_menu);
+        popover.popup();
+    });
+    row.add_controller(right);
     row
+}
+
+fn refresh_main_playlist(ui: &Rc<Ui>) {
+    clear_list(&ui.playlist);
+    let items = ui.queue.borrow().clone();
+    for item in items {
+        ui.playlist
+            .append(&track_row(ui, Path::new(&item.path), &item.title));
+    }
 }
 
 fn open_playlist_entry(ui: &Rc<Ui>, playlist_id: i64, index: usize) {
@@ -1641,6 +1897,7 @@ fn open_playlist_entry(ui: &Rc<Ui>, playlist_id: i64, index: usize) {
     *ui.queue.borrow_mut() = playlist.items;
     ui.queue_index.set(index);
     ui.eos_handled.set(false);
+    refresh_main_playlist(ui);
     open_path(ui, &path);
 }
 
@@ -1735,20 +1992,14 @@ fn open_paths(ui: &Rc<Ui>, paths: &[PathBuf]) {
             entry_id: index as i64,
             position: index as i64,
             path: path.to_string_lossy().to_string(),
-            title: path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string(),
+            title: track_title(path),
             duration_ms: 0,
         })
         .collect();
     *ui.queue.borrow_mut() = items;
     ui.queue_index.set(0);
     ui.eos_handled.set(false);
-    for path in paths {
-        ui.playlist.append(&track_row(ui, path));
-    }
+    refresh_main_playlist(ui);
     if let Some(parent) = paths[0].parent() {
         remember_directory(ui, parent);
     }
@@ -1757,6 +2008,7 @@ fn open_paths(ui: &Rc<Ui>, paths: &[PathBuf]) {
 
 fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
     save_resume(ui);
+    *ui.current_path.borrow_mut() = Some(path.to_path_buf());
     let Ok(uri) = gst::glib::filename_to_uri(path, None) else {
         ui.status.set_text("Invalid file path");
         return;
@@ -1785,27 +2037,12 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
             artist: info.artist.clone(),
             album: info.album.clone(),
         };
-        let video = match (info.width, info.height) {
-            (Some(width), Some(height)) => format!("{width}×{height}"),
-            _ => "audio only".into(),
-        };
-        ui.info.set_text(&format!(
-            "{}  |  video: {}  |  audio: {} {} Hz / {} ch  |  {}",
-            video,
-            info.video_codec.as_deref().unwrap_or("—"),
-            info.audio_codec.as_deref().unwrap_or("—"),
-            info.sample_rate
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "—".into()),
-            info.audio_channels
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "—".into()),
-            format_time(info.duration_ms),
-        ));
+        ui.info.set_text(&media_summary(info));
     } else {
         *ui.media_tags.borrow_mut() = MediaTags::default();
         ui.info.set_text("No media loaded");
     }
+    update_album_art(ui, path, info.as_ref());
     if ui.resume_enabled.get() {
         let resume = ui
             .client
@@ -1847,6 +2084,145 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
                 .to_string()
         });
     ui.header_title.set_text(&title);
+}
+
+fn media_summary(info: &MediaInfo) -> String {
+    let video = match (info.width, info.height) {
+        (Some(width), Some(height)) => format!("{width}×{height}"),
+        _ => "audio only".into(),
+    };
+    format!(
+        "{}  |  video: {}  |  audio: {} {} Hz / {} ch  |  {}",
+        video,
+        info.video_codec.as_deref().unwrap_or("—"),
+        info.audio_codec.as_deref().unwrap_or("—"),
+        info.sample_rate
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "—".into()),
+        info.audio_channels
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "—".into()),
+        format_time(info.duration_ms),
+    )
+}
+
+fn is_audio_only(info: &MediaInfo) -> bool {
+    info.width.is_none() && info.height.is_none()
+}
+
+fn set_audio_art(ui: &Rc<Ui>, art: Option<&Path>, audio_only: bool) {
+    if !audio_only {
+        ui.video.set_visible(true);
+        ui.album_art.set_visible(false);
+        ui.album_art_placeholder.set_visible(false);
+        return;
+    }
+    ui.video.set_visible(false);
+    match art {
+        Some(path) => {
+            ui.album_art.set_filename(Some(path));
+            ui.album_art.set_visible(true);
+            ui.album_art_placeholder.set_visible(false);
+        }
+        None => {
+            ui.album_art.set_visible(false);
+            ui.album_art_placeholder.set_visible(true);
+        }
+    }
+}
+
+fn update_album_art(ui: &Rc<Ui>, path: &Path, info: Option<&MediaInfo>) {
+    let Some(info) = info.filter(|info| is_audio_only(info)) else {
+        set_audio_art(ui, None, false);
+        return;
+    };
+    if let Some(art) = metadata::local_art(path) {
+        set_audio_art(ui, Some(&art), true);
+        return;
+    }
+    set_audio_art(ui, None, true);
+    if !ui.download_album_art.get() {
+        return;
+    }
+    let mut artist = info.artist.clone().unwrap_or_default();
+    let mut album = info.album.clone().unwrap_or_default();
+    let mut title = info.title.clone().unwrap_or_default();
+    if artist.is_empty() && album.is_empty() && title.is_empty()
+        && let Ok(fields) = metadata::read_tag_fields(path)
+    {
+        artist = fields.artist;
+        album = fields.album;
+        title = fields.title;
+    }
+    if artist.is_empty() && album.is_empty() && title.is_empty() {
+        return;
+    }
+    let current_path = path.to_path_buf();
+    std::thread::spawn(move || {
+        let result = metadata::online_art(&artist, &album, &title);
+        glib::MainContext::default().invoke(move || {
+            let Some(ui) = CURRENT_UI.with(|slot| slot.borrow().clone()) else {
+                return;
+            };
+            if ui.current_path.borrow().as_deref() != Some(current_path.as_path()) {
+                return;
+            }
+            match result {
+                Ok(art) => set_audio_art(&ui, Some(&art), true),
+                Err(error) => eprintln!("album art lookup failed: {error}"),
+            }
+        });
+    });
+}
+
+fn refresh_current_album_art(ui: &Rc<Ui>) {
+    let path = ui.current_path.borrow().clone();
+    let info = ui.current_media.borrow().clone();
+    if let Some(path) = path {
+        update_album_art(ui, &path, info.as_ref());
+    }
+}
+
+fn refresh_current_metadata(ui: &Rc<Ui>, path: &Path) {
+    let Ok(uri) = gst::glib::filename_to_uri(path, None) else {
+        return;
+    };
+    let info = ui.player.borrow_mut().info(uri.as_str()).ok();
+    *ui.current_media.borrow_mut() = info.clone();
+    if let Some(info) = info.as_ref() {
+        *ui.media_tags.borrow_mut() = MediaTags {
+            title: info.title.clone(),
+            artist: info.artist.clone(),
+            album: info.album.clone(),
+        };
+        ui.info.set_text(&media_summary(info));
+        let title = info
+            .title
+            .clone()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string()
+            });
+        ui.header_title.set_text(&title);
+    }
+    update_album_art(ui, path, info.as_ref());
+}
+
+fn audio_playback_active(ui: &Rc<Ui>) -> bool {
+    let state = ui.player.borrow().state();
+    if state.uri.is_none()
+        || state.eos
+        || (state.state != "playing" && state.state != "paused")
+    {
+        return false;
+    }
+    ui.current_media
+        .borrow()
+        .as_ref()
+        .is_some_and(is_audio_only)
 }
 
 fn sync_idle_inhibitor(ui: &Rc<Ui>, playing: bool) {
@@ -2686,6 +3062,38 @@ fn library_item_row(
             open_file(&play_ui, std::path::Path::new(&play_path));
         });
         menu.append(&play);
+        if !is_dir {
+            let properties = gtk::Button::with_label("Properties & Tags…");
+            let properties_ui = ui_right.clone();
+            let properties_path = path_right.clone();
+            let properties_state = state_right.clone();
+            let properties_content = content_right.clone();
+            let properties_label = label_right.clone();
+            let properties_status = status_right.clone();
+            let properties_playlists = playlists_right.clone();
+            let properties_popover = popover.clone();
+            properties.connect_clicked(move |_| {
+                properties_popover.popdown();
+                let refresh_ui = properties_ui.clone();
+                let refresh_state = properties_state.clone();
+                let refresh_content = properties_content.clone();
+                let refresh_label = properties_label.clone();
+                let refresh_status = properties_status.clone();
+                let refresh_playlists = properties_playlists.clone();
+                let refresh: Rc<dyn Fn()> = Rc::new(move || {
+                    refresh_library_content(
+                        &refresh_ui,
+                        &refresh_state,
+                        &refresh_content,
+                        &refresh_label,
+                        &refresh_status,
+                        &refresh_playlists,
+                    );
+                });
+                show_tag_editor(&properties_ui, Path::new(&properties_path), Some(refresh));
+            });
+            menu.append(&properties);
+        }
         let heading = gtk::Label::new(Some("Add selected to:"));
         heading.set_xalign(0.0);
         heading.add_css_class("dim-label");

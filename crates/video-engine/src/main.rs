@@ -738,6 +738,11 @@ fn dispatch(server: &Server, method: &str, params: &Value) -> Result<Value> {
             let params: PlaylistReorderParams = serde_json::from_value(params.clone())?;
             serde_json::to_value(store.reorder_items(params.id, &params.entry_ids)?)?
         }
+        "playlist.update_title" => {
+            let params: PlaylistUpdateTitleParams = serde_json::from_value(params.clone())?;
+            let updated = store.update_title_for_path(&params.path, &params.title)?;
+            serde_json::to_value(json!({"ok": true, "updated": updated}))?
+        }
         "playlist.export" => {
             let params: PlaylistExportParams = serde_json::from_value(params.clone())?;
             serde_json::to_value(store.export(

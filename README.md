@@ -11,7 +11,7 @@ Playback is owned by the daemon. Video frames are sent to the client over
 GStreamer's `intervideosink` / `intervideosrc` bridge, so the GTK client only
 renders the frames and provides controls. The engine stays UI-independent.
 
-**Download:** [Pictor 0.8.11 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.11.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
+**Download:** [Pictor 0.8.12 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.12.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
 
 ## Stage 2
 
@@ -48,7 +48,9 @@ Implemented:
 - Desktop MIME associations for common video/audio containers
 - Settings dialog for volume, output device, resume behavior, window size, default-player setup and update checks
 - Resume positions with automatic resume and a visible resume status
-- Tray icon with Show, Hide to tray, and Quit; closing the main window quits by default, with an optional Close window to tray setting
+- Tray icon with Show, Hide to tray, and Quit; closing the main window keeps music playing in the tray, with an optional Close window to tray setting for other media
+- Album art from embedded tags, folder cover images, or an optional online art-only lookup, cached locally
+- Right-click Properties & Tags editor in the music playlist and library for title, artist, album, album artist, track/disc number, year, and genre
 - MPRIS media keys and now-playing metadata
 - Command-line file handling and Open With support for file managers
 - In-app update check and restart prompt
@@ -79,17 +81,17 @@ contract and update procedure.
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.11.AppImage
-Pictor-0.8.11.AppImage.zsync
-Pictor-0.8.11.AppImage.sha256
+Pictor-0.8.12.AppImage
+Pictor-0.8.12.AppImage.zsync
+Pictor-0.8.12.AppImage.sha256
 ```
 
 For manual testing, download the AppImage, verify its checksum, make it
 executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.11.AppImage
-./Pictor-0.8.11.AppImage
+chmod +x Pictor-0.8.12.AppImage
+./Pictor-0.8.12.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
