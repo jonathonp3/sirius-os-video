@@ -45,9 +45,9 @@ jobs:
         with:
           tag_name: latest
           files: |
-            dist/Pictor-*.AppImage
-            dist/Pictor-*.AppImage.zsync
-            dist/Pictor-*.AppImage.sha256
+            sirius-os-video/dist/Pictor-*.AppImage
+            sirius-os-video/dist/Pictor-*.AppImage.zsync
+            sirius-os-video/dist/Pictor-*.AppImage.sha256
           overwrite_files: true
       - name: Prune older Pictor assets
         env:
