@@ -1,14 +1,13 @@
 //! Music tag editing and album-art lookup for Pictor.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lofty::config::WriteOptions;
-use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::file::TaggedFileExt;
 use lofty::picture::PictureType;
-use lofty::tag::{Accessor, ItemKey, Tag};
+use sirius_media::{CoverEdit, TagEdit, TagValues as SharedTagValues, image_extension};
 
 const MAX_ART_BYTES: usize = 10 * 1024 * 1024;
 const ART_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "bmp"];
@@ -26,76 +25,18 @@ pub struct TagFields {
     pub genre: String,
 }
 
-fn read_string(tag: Option<&Tag>, key: &ItemKey) -> String {
-    tag.and_then(|tag| tag.get_string(key))
-        .unwrap_or("")
-        .to_string()
-}
-
 pub fn read_tag_fields(path: &Path) -> Result<TagFields, String> {
-    let tagged = lofty::read_from_path(path).map_err(|error| error.to_string())?;
-    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+    let values = sirius_media::read_tag_values(path).map_err(|error| error.message)?;
     Ok(TagFields {
-        title: read_string(tag, &ItemKey::TrackTitle),
-        artist: read_string(tag, &ItemKey::TrackArtist),
-        album: read_string(tag, &ItemKey::AlbumTitle),
-        album_artist: read_string(tag, &ItemKey::AlbumArtist),
-        track_no: tag
-            .and_then(|tag| tag.track())
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
-        disc_no: tag
-            .and_then(|tag| tag.disk())
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
-        year: tag
-            .and_then(|tag| tag.year())
-            .map(|value| value.to_string())
-            .unwrap_or_default(),
-        genre: read_string(tag, &ItemKey::Genre),
+        title: values.title,
+        artist: values.artist,
+        album: values.album,
+        album_artist: values.album_artist,
+        track_no: values.track_no,
+        disc_no: values.disc_no,
+        year: values.year,
+        genre: values.genre,
     })
-}
-
-fn set_text(tag: &mut Tag, key: ItemKey, value: &str) {
-    let value = value.trim();
-    if value.is_empty() {
-        tag.remove_key(&key);
-    } else {
-        tag.insert_text(key, value.to_string());
-    }
-}
-
-fn set_number(tag: &mut Tag, value: &str, kind: NumberField) {
-    let value = value.trim();
-    match kind {
-        NumberField::Track => {
-            if value.is_empty() {
-                tag.remove_track();
-            } else if let Ok(number) = value.parse::<u32>() {
-                tag.set_track(number);
-            }
-        }
-        NumberField::Disc => {
-            if value.is_empty() {
-                tag.remove_disk();
-            } else if let Ok(number) = value.parse::<u32>() {
-                tag.set_disk(number);
-            }
-        }
-        NumberField::Year => {
-            if value.is_empty() {
-                tag.remove_year();
-            } else if let Ok(number) = value.parse::<u32>() {
-                tag.set_year(number);
-            }
-        }
-    }
-}
-
-enum NumberField {
-    Track,
-    Disc,
-    Year,
 }
 
 fn validate_field(value: &str, name: &str, max: usize) -> Result<(), String> {
@@ -132,96 +73,18 @@ pub fn write_tag_fields(path: &Path, fields: &TagFields) -> Result<(), String> {
     validate_number(&fields.track_no, "Track number")?;
     validate_number(&fields.disc_no, "Disc number")?;
     validate_number(&fields.year, "Year")?;
-
-    let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
-    if metadata.file_type().is_symlink() {
-        return Err("Refusing to edit a symlink".into());
-    }
-    if !metadata.is_file() {
-        return Err("Not a regular file".into());
-    }
-    if metadata.permissions().readonly() {
-        return Err("File is read-only".into());
-    }
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or("bin");
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("media");
-    let temp = path.with_file_name(format!(
-        ".{stem}.pictor-tag-{}.{extension}",
-        std::process::id()
-    ));
-    fs::copy(path, &temp).map_err(|error| format!("Could not prepare tag write: {error}"))?;
-    fs::set_permissions(&temp, metadata.permissions())
-        .map_err(|error| format!("Could not preserve permissions: {error}"))?;
-
-    let result = (|| {
-        let mut tagged =
-            lofty::read_from_path(&temp).map_err(|error| format!("Cannot read tags: {error}"))?;
-        let tag_type = tagged.primary_tag_type();
-        if tagged.primary_tag().is_none() {
-            tagged.insert_tag(Tag::new(tag_type));
-        }
-        let tag = tagged
-            .primary_tag_mut()
-            .ok_or_else(|| "This file has no writable tag container".to_string())?;
-        set_text(tag, ItemKey::TrackTitle, &fields.title);
-        set_text(tag, ItemKey::TrackArtist, &fields.artist);
-        set_text(tag, ItemKey::AlbumTitle, &fields.album);
-        set_text(tag, ItemKey::AlbumArtist, &fields.album_artist);
-        set_number(tag, &fields.track_no, NumberField::Track);
-        set_number(tag, &fields.disc_no, NumberField::Disc);
-        set_number(tag, &fields.year, NumberField::Year);
-        set_text(tag, ItemKey::Genre, &fields.genre);
-        tagged
-            .save_to_path(&temp, WriteOptions::default())
-            .map_err(|error| format!("Could not save tags: {error}"))?;
-        Ok::<(), String>(())
-    })();
-    if let Err(error) = result {
-        let _ = fs::remove_file(&temp);
-        return Err(error);
-    }
-
-    let saved = match read_tag_fields(&temp) {
-        Ok(saved) => saved,
-        Err(error) => {
-            let _ = fs::remove_file(&temp);
-            return Err(format!("Could not verify saved tags: {error}"));
-        }
+    let values = SharedTagValues {
+        title: fields.title.clone(),
+        artist: fields.artist.clone(),
+        album: fields.album.clone(),
+        album_artist: fields.album_artist.clone(),
+        track_no: fields.track_no.clone(),
+        disc_no: fields.disc_no.clone(),
+        year: fields.year.clone(),
+        genre: fields.genre.clone(),
     };
-    for (name, expected, actual) in [
-        ("title", &fields.title, &saved.title),
-        ("artist", &fields.artist, &saved.artist),
-        ("album", &fields.album, &saved.album),
-        ("album artist", &fields.album_artist, &saved.album_artist),
-        ("track number", &fields.track_no, &saved.track_no),
-        ("disc number", &fields.disc_no, &saved.disc_no),
-        ("year", &fields.year, &saved.year),
-        ("genre", &fields.genre, &saved.genre),
-    ] {
-        if expected.trim() != actual.trim() {
-            let _ = fs::remove_file(&temp);
-            return Err(format!("{name} did not save correctly"));
-        }
-    }
-    if let Err(error) = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&temp)
-        .and_then(|file| file.sync_all())
-    {
-        let _ = fs::remove_file(&temp);
-        return Err(format!("Could not sync tags: {error}"));
-    }
-    fs::rename(&temp, path).map_err(|error| {
-        let _ = fs::remove_file(&temp);
-        format!("Could not replace media file: {error}")
-    })
+    let edit = TagEdit::from_values(&values);
+    sirius_media::write_tags(path, &edit, &CoverEdit::Keep).map_err(|error| error.message)
 }
 
 fn is_image_extension(extension: &str) -> bool {
@@ -254,20 +117,6 @@ fn folder_cover(path: &Path) -> Option<PathBuf> {
     }
     covers.sort_by_key(|(rank, _)| *rank);
     covers.into_iter().next().map(|(_, path)| path)
-}
-
-fn image_extension(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("jpg")
-    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("png")
-    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some("webp")
-    } else if bytes.starts_with(b"BM") {
-        Some("bmp")
-    } else {
-        None
-    }
 }
 
 fn stable_hash(bytes: &[u8]) -> u64 {
@@ -420,6 +269,9 @@ pub fn online_art(artist: &str, album: &str, title: &str) -> Result<PathBuf, Str
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+    use lofty::config::WriteOptions;
+    use lofty::file::AudioFile;
+    use lofty::tag::Tag;
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))

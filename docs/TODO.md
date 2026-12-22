@@ -44,6 +44,7 @@ Updated 2026-12-22. This is the running list of unfinished work and follow-ups.
 - [x] Add playlist Property & Tags editing, update stored playlist titles, and keep music playing in the tray when the window closes.
 - [x] Append newly opened files to the current playlist without interrupting playback, and make main-playlist rows play in place.
 - [x] Save and clear the current playlist from the playlist header, with M3U8 export and Open in Library in an overflow menu.
+- [x] Move shared tag, media detection, and M3U8 code to `sirius-os-media`, and make album art responsive with a compact maximum size.
 
 ## Settings and desktop integration
 

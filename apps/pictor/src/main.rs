@@ -74,6 +74,8 @@ struct Ui {
     header_bar: adw::HeaderBar,
     video: gtk::Picture,
     album_art: gtk::Picture,
+    album_art_frame: gtk::AspectFrame,
+    album_art_natural: Rc<Cell<(i32, i32)>>,
     album_art_placeholder: gtk::Box,
     panel_rows_scroll: gtk::ScrolledWindow,
     controls: gtk::Box,
@@ -321,7 +323,14 @@ fn build_ui(app: &adw::Application) {
     album_art.set_vexpand(true);
     album_art.set_hexpand(true);
     album_art.set_can_shrink(true);
-    album_art.set_visible(false);
+    let album_art_frame = gtk::AspectFrame::new(0.5, 0.5, 1.0, false);
+    album_art_frame.set_size_request(320, 320);
+    album_art_frame.set_halign(gtk::Align::Center);
+    album_art_frame.set_valign(gtk::Align::Center);
+    album_art_frame.set_hexpand(false);
+    album_art_frame.set_vexpand(false);
+    album_art_frame.set_visible(false);
+    album_art_frame.set_child(Some(&album_art));
     let album_art_placeholder = gtk::Box::new(gtk::Orientation::Vertical, 8);
     album_art_placeholder.set_halign(gtk::Align::Center);
     album_art_placeholder.set_valign(gtk::Align::Center);
@@ -336,7 +345,7 @@ fn build_ui(app: &adw::Application) {
     media_overlay.set_vexpand(true);
     media_overlay.set_hexpand(true);
     media_overlay.set_child(Some(&video));
-    media_overlay.add_overlay(&album_art);
+    media_overlay.add_overlay(&album_art_frame);
     media_overlay.add_overlay(&album_art_placeholder);
 
     let sink = match gst::ElementFactory::make("gtk4paintablesink")
@@ -559,6 +568,8 @@ fn build_ui(app: &adw::Application) {
         header_bar: header_bar.clone(),
         video: video.clone(),
         album_art,
+        album_art_frame: album_art_frame.clone(),
+        album_art_natural: Rc::new(Cell::new((360, 360))),
         album_art_placeholder,
         panel_rows_scroll: panel_rows_scroll.clone(),
         controls,
@@ -623,6 +634,26 @@ fn build_ui(app: &adw::Application) {
     wire_playback_extras(&ui, &load_subtitle);
     wire_library(&ui, &library_button);
     wire_playlist_controls(&ui, &playlist_library, &playlist_overflow_popover);
+    let responsive_art = ui.album_art_frame.clone();
+    let responsive_art_natural = ui.album_art_natural.clone();
+    let responsive_window = window.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+        let width = responsive_window.width();
+        let height = responsive_window.height();
+        if width <= 0 || height <= 0 {
+            return ControlFlow::Continue;
+        }
+        let horizontal = (width - 80).max(140);
+        let vertical = (height - 320).max(140);
+        let natural = responsive_art_natural.get();
+        let natural_max = natural.0.max(natural.1).max(140);
+        let size = horizontal
+            .min(vertical)
+            .min(natural_max)
+            .clamp(140, 360);
+        responsive_art.set_size_request(size, size);
+        ControlFlow::Continue
+    });
     let full_ui = ui.clone();
     window.connect_fullscreened_notify(move |_| {
         show_panels(&full_ui, true);
@@ -2361,7 +2392,7 @@ fn is_audio_only(info: &MediaInfo) -> bool {
 fn set_audio_art(ui: &Rc<Ui>, art: Option<&Path>, audio_only: bool) {
     if !audio_only {
         ui.video.set_visible(true);
-        ui.album_art.set_visible(false);
+        ui.album_art_frame.set_visible(false);
         ui.album_art_placeholder.set_visible(false);
         return;
     }
@@ -2369,11 +2400,19 @@ fn set_audio_art(ui: &Rc<Ui>, art: Option<&Path>, audio_only: bool) {
     match art {
         Some(path) => {
             ui.album_art.set_filename(Some(path));
-            ui.album_art.set_visible(true);
+            if let Some(texture) = ui
+                .album_art
+                .paintable()
+                .and_then(|paintable| paintable.downcast::<gtk::gdk::Texture>().ok())
+            {
+                ui.album_art_natural
+                    .set((texture.width(), texture.height()));
+            }
+            ui.album_art_frame.set_visible(true);
             ui.album_art_placeholder.set_visible(false);
         }
         None => {
-            ui.album_art.set_visible(false);
+            ui.album_art_frame.set_visible(false);
             ui.album_art_placeholder.set_visible(true);
         }
     }

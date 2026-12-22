@@ -21,3 +21,4 @@ ureq = { version = "2", features = ["json"] }
 sirius-video-client = { path = "../../crates/video-client" }
 sirius-video-protocol = { path = "../../crates/video-protocol" }
 sirius-video-tray = { path = "../../crates/video-tray" }
+sirius-media = { path = "../../../sirius-os-media/crates/media" }

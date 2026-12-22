@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.15" date="2026-12-22">
+      <description><p>Use the shared sirius media library for tags, media detection, and M3U8, and make album art responsive with a compact maximum size.</p></description>
+    </release>
     <release version="0.8.14" date="2026-12-22">
       <description><p>Add Save and Clear controls to the main playlist header, plus M3U8 export and Open in Library in an overflow menu. Saving preserves the current queue order and titles in the existing SQLite playlist store.</p></description>
     </release>

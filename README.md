@@ -6,12 +6,23 @@ A local video player built on the same architecture as Sirius OS Audio.
 - **sirius-video** — headless Rust playback daemon
 - **sirius-video-protocol** — shared JSON-RPC types
 - **sirius-video-client** — shared Rust client
+- **sirius-media** — shared media, M3U8, and tag library from the sibling `sirius-os-media` checkout
 
 Playback is owned by the daemon. Video frames are sent to the client over
 GStreamer's `intervideosink` / `intervideosrc` bridge, so the GTK client only
 renders the frames and provides controls. The engine stays UI-independent.
 
-**Download:** [Pictor 0.8.14 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.14.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
+The shared `sirius-media` crate lives in a sibling checkout:
+
+```text
+sirius-os-media/
+sirius-os-video/
+```
+
+Keep both repositories cloned side by side. The AppImage workflow checks out
+both automatically.
+
+**Download:** [Pictor 0.8.15 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.15.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
 
 ## Stage 2
 
@@ -40,6 +51,8 @@ Implemented:
 - Last-used file/folder directory remembered across launches
 - Playlist show/hide toggle in the header
 - Save and clear the current playlist from the playlist header, with M3U8 export and Open in Library in the overflow menu
+- Album art scales responsively and stays compact on wide windows
+- Shared media, M3U8, and tag code via the `sirius-os-media` sibling crate
 - Header Play/Pause button and windowed startup using the saved window size
 - Inhibits idle screen blanking and suspend while media is playing
 - F10/H, the Hide panels button, or double-clicking the video toggles all panels; hidden panels stay hidden until explicitly toggled
@@ -83,17 +96,17 @@ contract and update procedure.
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.14.AppImage
-Pictor-0.8.14.AppImage.zsync
-Pictor-0.8.14.AppImage.sha256
+Pictor-0.8.15.AppImage
+Pictor-0.8.15.AppImage.zsync
+Pictor-0.8.15.AppImage.sha256
 ```
 
 For manual testing, download the AppImage, verify its checksum, make it
 executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.14.AppImage
-./Pictor-0.8.14.AppImage
+chmod +x Pictor-0.8.15.AppImage
+./Pictor-0.8.15.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.

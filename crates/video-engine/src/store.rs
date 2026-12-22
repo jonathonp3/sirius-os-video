@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use rusqlite::{Connection, params};
+use sirius_media::{M3uEntry, M3uWriteOptions, parse_m3u8, write_m3u8};
 use sirius_video_protocol::*;
 
 pub struct Store {
@@ -296,16 +297,18 @@ impl Store {
         force: bool,
     ) -> Result<PlaylistExportResult> {
         let playlist = self.playlist(id)?;
-        self.write_m3u(
-            &playlist
-                .items
-                .into_iter()
-                .map(|item| (item.path, item.title))
-                .collect::<Vec<_>>(),
-            target,
-            relative,
-            force,
-        )
+        let entries: Vec<M3uEntry> = playlist
+            .items
+            .into_iter()
+            .map(|item| {
+                M3uEntry::new(item.path, item.title).with_duration_ms(if item.duration_ms > 0 {
+                    item.duration_ms
+                } else {
+                    -1
+                })
+            })
+            .collect();
+        self.export_entries(&entries, target, relative, force)
     }
 
     pub fn export_items(
@@ -315,53 +318,41 @@ impl Store {
         relative: bool,
         force: bool,
     ) -> Result<PlaylistExportResult> {
-        self.write_m3u(
-            &items
-                .iter()
-                .map(|item| (item.path.clone(), item.title.clone()))
-                .collect::<Vec<_>>(),
-            target,
-            relative,
-            force,
-        )
+        let entries: Vec<M3uEntry> = items
+            .iter()
+            .map(|item| {
+                M3uEntry::new(item.path.clone(), item.title.clone()).with_duration_ms(
+                    if item.duration_ms > 0 {
+                        item.duration_ms
+                    } else {
+                        -1
+                    },
+                )
+            })
+            .collect();
+        self.export_entries(&entries, target, relative, force)
     }
 
-    fn write_m3u(
+    fn export_entries(
         &self,
-        items: &[(String, String)],
+        entries: &[M3uEntry],
         target: &Path,
         relative: bool,
         force: bool,
     ) -> Result<PlaylistExportResult> {
-        if target.exists() && !force {
-            return Err(anyhow!("target exists: {}", target.display()));
-        }
-        let parent = target.parent().unwrap_or_else(|| Path::new("."));
-        std::fs::create_dir_all(parent)?;
-        let mut body = String::from("#EXTM3U\n");
-        let mut missing = Vec::new();
-        let mut count = 0;
-        for (path, title) in items {
-            let path = Path::new(path);
-            if !path.is_file() {
-                missing.push(path.to_string_lossy().to_string());
-                continue;
-            }
-            let display = if relative {
-                path.strip_prefix(parent)
-                    .map(|path| path.to_string_lossy().to_string())
-                    .unwrap_or_else(|_| path.to_string_lossy().to_string())
-            } else {
-                path.to_string_lossy().to_string()
-            };
-            body.push_str(&format!("#EXTINF:-1,{title}\n{display}\n"));
-            count += 1;
-        }
-        std::fs::write(target, body)?;
+        let result = write_m3u8(
+            entries,
+            &M3uWriteOptions {
+                target: target.to_path_buf(),
+                relative,
+                force,
+                skip_missing: true,
+            },
+        )?;
         Ok(PlaylistExportResult {
-            path: target.to_string_lossy().to_string(),
-            count,
-            missing,
+            path: result.path.to_string_lossy().to_string(),
+            count: result.count as i64,
+            missing: result.missing,
         })
     }
 
@@ -371,24 +362,22 @@ impl Store {
             .and_then(|name| name.to_str())
             .unwrap_or("Imported playlist")
             .to_string();
-        let playlist = self.create_playlist(&name)?;
         let parent = source.parent().unwrap_or_else(|| Path::new("."));
         let text = std::fs::read_to_string(source)?;
-        let mut paths = Vec::new();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let path = PathBuf::from(line);
-            let path = if path.is_absolute() {
-                path
-            } else {
-                parent.join(path)
-            };
-            paths.push(path.to_string_lossy().to_string());
+        let items: Vec<PlaylistItemInput> = parse_m3u8(&text, parent)
+            .into_iter()
+            .filter(|entry| entry.path.is_file())
+            .map(|entry| PlaylistItemInput {
+                path: entry.path.to_string_lossy().to_string(),
+                title: entry.title,
+                duration_ms: entry.duration_ms,
+            })
+            .collect();
+        if items.is_empty() {
+            self.create_playlist(&name)
+        } else {
+            self.create_playlist_from_items(&name, &items)
         }
-        self.add_items(playlist.id, &paths)
     }
 
     pub fn resume(&self, path: &str) -> Option<i64> {
@@ -431,29 +420,7 @@ fn now() -> i64 {
 }
 
 pub fn is_media(path: &Path) -> bool {
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(
-        extension.as_str(),
-        "mp4"
-            | "mkv"
-            | "webm"
-            | "mov"
-            | "avi"
-            | "ts"
-            | "m4v"
-            | "mp3"
-            | "flac"
-            | "m4a"
-            | "aac"
-            | "alac"
-            | "ogg"
-            | "opus"
-            | "wav"
-    )
+    sirius_media::is_media_file(path)
 }
 
 #[cfg(test)]
@@ -537,7 +504,7 @@ mod tests {
             .unwrap();
         assert_eq!(result.count, 2);
         let body = std::fs::read_to_string(&exported).unwrap();
-        assert!(body.contains("#EXTINF:-1,First title\n"));
+        assert!(body.contains("#EXTINF:1,First title\n"));
         assert!(body.contains(&second.to_string_lossy().to_string()));
         let _ = std::fs::remove_dir_all(root);
     }
