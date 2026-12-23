@@ -14,6 +14,7 @@ install -m644 "$ROOT/apps/$APP/packaging/org.siriusos.Pictor.desktop" "$APPDIR/u
 install -m644 "$ROOT/apps/$APP/packaging/org.siriusos.Pictor.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/org.siriusos.Pictor.svg"
 install -m644 "$ROOT/apps/$APP/packaging/org.siriusos.Pictor.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/org.siriusos.Pictor.png"
 install -m644 "$ROOT/apps/$APP/packaging/org.siriusos.Pictor.metainfo.xml" "$APPDIR/usr/share/metainfo/org.siriusos.Pictor.metainfo.xml"
+printf 'X-AppImage-Version=%s\n' "$VERSION" >> "$APPDIR/usr/share/applications/org.siriusos.Pictor.desktop"
 cp "$APPDIR/usr/share/applications/org.siriusos.Pictor.desktop" "$APPDIR/org.siriusos.Pictor.desktop"
 cp "$APPDIR/usr/share/icons/hicolor/scalable/apps/org.siriusos.Pictor.svg" "$APPDIR/org.siriusos.Pictor.svg"
 cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/org.siriusos.Pictor.png" "$APPDIR/org.siriusos.Pictor.png"
