@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.17" date="2026-12-25">
+      <description><p>Show album, genre, and year metadata alongside the track title in playlist rows.</p></description>
+    </release>
     <release version="0.8.16" date="2026-12-23">
       <description><p>Embed the release version as X-AppImage-Version in the AppImage desktop entry so Gearlever shows the app version instead of a hash suffix.</p></description>
     </release>

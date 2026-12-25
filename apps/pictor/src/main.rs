@@ -95,6 +95,7 @@ struct Ui {
     previous: gtk::Button,
     next: gtk::Button,
     queue: RefCell<Vec<PlaylistItem>>,
+    track_metadata: RefCell<HashMap<String, metadata::TagFields>>,
     queue_index: Cell<usize>,
     eos_handled: Cell<bool>,
     audio_labels: RefCell<Vec<String>>,
@@ -589,6 +590,7 @@ fn build_ui(app: &adw::Application) {
         previous: previous.clone(),
         next: next.clone(),
         queue: RefCell::new(Vec::new()),
+        track_metadata: RefCell::new(HashMap::new()),
         queue_index: Cell::new(0),
         eos_handled: Cell::new(false),
         audio_labels: RefCell::new(Vec::new()),
@@ -1193,6 +1195,10 @@ fn show_tag_editor(ui: &Rc<Ui>, path: &Path, on_saved: Option<Rc<dyn Fn()>>) {
             return;
         }
         let path_text = path_save.to_string_lossy().to_string();
+        ui_save
+            .track_metadata
+            .borrow_mut()
+            .insert(path_text.clone(), fields.clone());
         let display_title = if fields.title.trim().is_empty() {
             path_save
                 .file_name()
@@ -2054,6 +2060,29 @@ fn track_title(path: &std::path::Path) -> String {
         })
 }
 
+fn playlist_tags(ui: &Rc<Ui>, path: &Path) -> metadata::TagFields {
+    let key = path.to_string_lossy().to_string();
+    if let Some(fields) = ui.track_metadata.borrow().get(&key) {
+        return fields.clone();
+    }
+    let fields = metadata::read_tag_fields(path).unwrap_or_default();
+    ui.track_metadata.borrow_mut().insert(key, fields.clone());
+    fields
+}
+
+fn playlist_metadata_text(fields: &metadata::TagFields) -> String {
+    fn value_or_dash(value: &str) -> &str {
+        let value = value.trim();
+        if value.is_empty() { "—" } else { value }
+    }
+    format!(
+        "Album: {} · Genre: {} · Year: {}",
+        value_or_dash(&fields.album),
+        value_or_dash(&fields.genre),
+        value_or_dash(&fields.year)
+    )
+}
+
 fn track_row(
     ui: &Rc<Ui>,
     path: &std::path::Path,
@@ -2061,9 +2090,23 @@ fn track_row(
     queue_index: usize,
 ) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
-    let label = gtk::Label::new(Some(title));
-    label.set_xalign(0.0);
-    row.set_child(Some(&label));
+    let fields = playlist_tags(ui, path);
+    let metadata = playlist_metadata_text(&fields);
+    let title_label = gtk::Label::new(Some(title));
+    title_label.set_xalign(0.0);
+    title_label.set_hexpand(true);
+    title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let metadata_label = gtk::Label::new(Some(&metadata));
+    metadata_label.set_xalign(0.0);
+    metadata_label.set_hexpand(true);
+    metadata_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    metadata_label.add_css_class("dim-label");
+    metadata_label.set_tooltip_text(Some(&metadata));
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    content.set_hexpand(true);
+    content.append(&title_label);
+    content.append(&metadata_label);
+    row.set_child(Some(&content));
     let path = path.to_path_buf();
     let ui = ui.clone();
     let ui_click = ui.clone();
@@ -4182,4 +4225,27 @@ fn open_library_window(ui: &Rc<Ui>) {
     content.add_controller(keys);
 
     window.present();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playlist_metadata_text_labels_album_genre_and_year() {
+        let fields = metadata::TagFields {
+            album: "Kind of Blue".to_string(),
+            genre: "Jazz".to_string(),
+            year: "1959".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            playlist_metadata_text(&fields),
+            "Album: Kind of Blue · Genre: Jazz · Year: 1959"
+        );
+        assert_eq!(
+            playlist_metadata_text(&metadata::TagFields::default()),
+            "Album: — · Genre: — · Year: —"
+        );
+    }
 }

@@ -22,7 +22,7 @@ sirius-os-video/
 Keep both repositories cloned side by side. The AppImage workflow checks out
 both automatically.
 
-**Download:** [Pictor 0.8.16 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.16.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
+**Download:** [Pictor 0.8.17 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.17.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
 
 ## Stage 2
 
@@ -51,6 +51,7 @@ Implemented:
 - Last-used file/folder directory remembered across launches
 - Playlist show/hide toggle in the header
 - Save and clear the current playlist from the playlist header, with M3U8 export and Open in Library in the overflow menu
+- Playlist rows show album, genre, and year alongside the track title
 - Album art scales responsively and stays compact on wide windows
 - Shared media, M3U8, and tag code via the `sirius-os-media` sibling crate
 - Header Play/Pause button and windowed startup using the saved window size
@@ -96,17 +97,17 @@ contract and update procedure.
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.16.AppImage
-Pictor-0.8.16.AppImage.zsync
-Pictor-0.8.16.AppImage.sha256
+Pictor-0.8.17.AppImage
+Pictor-0.8.17.AppImage.zsync
+Pictor-0.8.17.AppImage.sha256
 ```
 
 For manual testing, download the AppImage, verify its checksum, make it
 executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.16.AppImage
-./Pictor-0.8.16.AppImage
+chmod +x Pictor-0.8.17.AppImage
+./Pictor-0.8.17.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
