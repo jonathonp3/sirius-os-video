@@ -1,4 +1,5 @@
 use gtk4 as gtk;
+use gtk4::gio;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -88,8 +89,7 @@ struct Ui {
     panels_hidden: Cell<bool>,
     idle_inhibitor: RefCell<Option<IdleInhibitor>>,
     player: RefCell<LocalPlayer>,
-    header_title: gtk::Label,
-    queue_indicator: gtk::Label,
+    header_title: adw::WindowTitle,
     play_button: gtk::Button,
     header_play: gtk::Button,
     previous: gtk::Button,
@@ -251,21 +251,11 @@ fn build_ui(app: &adw::Application) {
     let header_bar = adw::HeaderBar::new();
     let header_play = gtk::Button::from_icon_name("media-playback-start-symbolic");
     header_play.set_tooltip_text(Some("Play"));
-    let header_title = gtk::Label::new(Some("Nothing playing"));
-    header_title.add_css_class("title");
-    header_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    header_title.set_max_width_chars(24);
-    let queue_indicator = gtk::Label::new(None);
-    queue_indicator.add_css_class("dim-label");
-    queue_indicator.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    queue_indicator.set_max_width_chars(24);
-    let header_title_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    header_title_box.append(&header_title);
-    header_title_box.append(&queue_indicator);
-    header_bar.set_title_widget(Some(&header_title_box));
-    let open_files = gtk::Button::from_icon_name("document-open-symbolic");
+    let header_title = adw::WindowTitle::new("Nothing playing", "");
+    header_bar.set_title_widget(Some(&header_title));
+    let open_files = gtk::Button::from_icon_name("folder-open-symbolic");
     open_files.set_tooltip_text(Some("Open files"));
-    let library_button = gtk::Button::from_icon_name("folder-music-symbolic");
+    let library_button = gtk::Button::from_icon_name("folder-videos-symbolic");
     library_button.set_tooltip_text(Some("Library"));
     let stop = gtk::Button::from_icon_name("media-playback-stop-symbolic");
     stop.set_tooltip_text(Some("Stop"));
@@ -281,25 +271,18 @@ fn build_ui(app: &adw::Application) {
     fullscreen.set_tooltip_text(Some(
         "Toggle fullscreen (F11). Press F10 or H to hide or show panels.",
     ));
-    let codec_details = gtk::Button::with_label("Codecs & tags");
-    let codec_support = gtk::Button::with_label("Codec support");
-    let settings = gtk::Button::with_label("Settings");
-    let about = gtk::Button::with_label("About");
-    let tools_menu = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    tools_menu.set_margin_top(6);
-    tools_menu.set_margin_bottom(6);
-    tools_menu.set_margin_start(6);
-    tools_menu.set_margin_end(6);
-    tools_menu.append(&codec_details);
-    tools_menu.append(&codec_support);
-    tools_menu.append(&settings);
-    tools_menu.append(&about);
-    let tools_popover = gtk::Popover::new();
-    tools_popover.set_child(Some(&tools_menu));
+    let tools_menu = gio::Menu::new();
+    tools_menu.append(Some("Codecs & Tags"), Some("win.codec-details"));
+    tools_menu.append(Some("Codec Support"), Some("win.codec-support"));
+    let settings_section = gio::Menu::new();
+    settings_section.append(Some("Settings"), Some("win.settings"));
+    settings_section.append(Some("About Pictor"), Some("win.about"));
+    tools_menu.append_section(None, &settings_section);
     let tools = gtk::MenuButton::new();
     tools.set_icon_name("open-menu-symbolic");
-    tools.set_tooltip_text(Some("Tools and settings"));
-    tools.set_popover(Some(&tools_popover));
+    tools.set_primary(true);
+    tools.set_tooltip_text(Some("Main menu"));
+    tools.set_menu_model(Some(&tools_menu));
     let playback_menu = gtk::MenuButton::new();
     playback_menu.set_icon_name("media-view-subtitles-symbolic");
     playback_menu.set_tooltip_text(Some("Audio, subtitles, output and speed"));
@@ -380,9 +363,15 @@ fn build_ui(app: &adw::Application) {
     }
 
     let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let previous = gtk::Button::with_label("Previous");
-    let play_button = gtk::Button::with_label("Play");
-    let next = gtk::Button::with_label("Next");
+    let previous = gtk::Button::from_icon_name("media-skip-backward-symbolic");
+    previous.set_tooltip_text(Some("Previous"));
+    previous.add_css_class("flat");
+    let play_button = gtk::Button::from_icon_name("media-playback-start-symbolic");
+    play_button.set_tooltip_text(Some("Play"));
+    play_button.add_css_class("flat");
+    let next = gtk::Button::from_icon_name("media-skip-forward-symbolic");
+    next.set_tooltip_text(Some("Next"));
+    next.add_css_class("flat");
     let progress = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 1.0);
     progress.set_hexpand(true);
     progress.set_draw_value(false);
@@ -396,7 +385,9 @@ fn build_ui(app: &adw::Application) {
     controls.append(&next);
     controls.append(&progress);
     controls.append(&time);
-    controls.append(&gtk::Label::new(Some("Volume")));
+    let volume_icon = gtk::Image::from_icon_name("audio-volume-high-symbolic");
+    volume_icon.set_tooltip_text(Some("Volume"));
+    controls.append(&volume_icon);
     controls.append(&volume);
 
     let tracks = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -489,12 +480,14 @@ fn build_ui(app: &adw::Application) {
     list_heading.set_xalign(0.0);
     list_heading.set_hexpand(true);
     list_heading.add_css_class("heading");
-    let playlist_save = gtk::Button::with_label("Save");
+    let playlist_save = gtk::Button::from_icon_name("document-save-symbolic");
     playlist_save.set_tooltip_text(Some("Save the current queue as a playlist"));
     playlist_save.set_sensitive(false);
-    let playlist_clear = gtk::Button::with_label("Clear");
+    playlist_save.add_css_class("flat");
+    let playlist_clear = gtk::Button::from_icon_name("edit-clear-all-symbolic");
     playlist_clear.set_tooltip_text(Some("Clear the playlist and stop playback"));
     playlist_clear.set_sensitive(false);
+    playlist_clear.add_css_class("flat");
     let playlist_export = gtk::Button::with_label("Export playlist…");
     playlist_export.set_sensitive(false);
     let playlist_overflow_content = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -521,6 +514,10 @@ fn build_ui(app: &adw::Application) {
     status.set_xalign(0.0);
     status.set_ellipsize(gtk::pango::EllipsizeMode::End);
     status.add_css_class("dim-label");
+    status.set_margin_top(4);
+    status.set_margin_bottom(6);
+    status.set_margin_start(12);
+    status.set_margin_end(12);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
     content.set_margin_top(10);
@@ -542,7 +539,6 @@ fn build_ui(app: &adw::Application) {
     playlist_panel.append(&playlist_header);
     playlist_panel.append(&scrolled);
     content.append(&playlist_panel);
-    content.append(&status);
     let playlist_panel_toggle = playlist_panel.clone();
     playlist_toggle.connect_toggled(move |button| {
         let visible = button.is_active();
@@ -560,6 +556,7 @@ fn build_ui(app: &adw::Application) {
     });
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header_bar);
+    toolbar.add_bottom_bar(&status);
     toolbar.set_content(Some(&content));
     window.set_content(Some(&toolbar));
 
@@ -584,7 +581,6 @@ fn build_ui(app: &adw::Application) {
         idle_inhibitor: RefCell::new(None),
         player: RefCell::new(local_player),
         header_title,
-        queue_indicator,
         play_button: play_button.clone(),
         header_play: header_play.clone(),
         previous: previous.clone(),
@@ -636,6 +632,13 @@ fn build_ui(app: &adw::Application) {
     wire_playback_extras(&ui, &load_subtitle);
     wire_library(&ui, &library_button);
     wire_playlist_controls(&ui, &playlist_library, &playlist_overflow_popover);
+    let settings_app = app.clone();
+    add_ui_action(&ui, "settings", move |ui| {
+        settings::open(ui, &settings_app);
+    });
+    add_ui_action(&ui, "codec-details", |ui| show_media_details(ui));
+    add_ui_action(&ui, "codec-support", |ui| show_codec_support(&ui.window));
+    add_ui_action(&ui, "about", |ui| show_about(&ui.window));
     let responsive_art = ui.album_art_frame.clone();
     let responsive_art_natural = ui.album_art_natural.clone();
     let responsive_window = window.clone();
@@ -657,13 +660,16 @@ fn build_ui(app: &adw::Application) {
         ControlFlow::Continue
     });
     let full_ui = ui.clone();
-    window.connect_fullscreened_notify(move |_| {
+    let fullscreen_icon = fullscreen.clone();
+    window.connect_fullscreened_notify(move |window| {
+        fullscreen_icon.set_icon_name(if window.is_fullscreen() {
+            "view-restore-symbolic"
+        } else {
+            "view-fullscreen-symbolic"
+        });
         show_panels(&full_ui, true);
     });
     wire_devices(&ui);
-    let settings_ui = ui.clone();
-    let settings_app = app.clone();
-    settings.connect_clicked(move |_| settings::open(&settings_ui, &settings_app));
     let hide_ui = ui.clone();
     hide_panels.connect_clicked(move |_| {
         show_panels(&hide_ui, false);
@@ -684,24 +690,6 @@ fn build_ui(app: &adw::Application) {
         } else {
             fullscreen_window.fullscreen();
         }
-    });
-    let codec_ui = ui.clone();
-    let codec_popover = tools_popover.clone();
-    codec_details.connect_clicked(move |_| {
-        codec_popover.popdown();
-        show_media_details(&codec_ui);
-    });
-    let support_popover = tools_popover.clone();
-    let support_parent = window.clone();
-    codec_support.connect_clicked(move |_| {
-        support_popover.popdown();
-        show_codec_support(&support_parent);
-    });
-    let about_parent = window.clone();
-    let about_popover = tools_popover.clone();
-    about.connect_clicked(move |_| {
-        about_popover.popdown();
-        show_about(&about_parent);
     });
     let poll_ui = ui.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
@@ -759,6 +747,20 @@ fn show_panels(ui: &Rc<Ui>, visible: bool) {
     ui.playlist_panel
         .set_visible(visible && ui.playlist_toggle.is_active());
     ui.panels_hidden.set(!visible);
+}
+
+fn add_ui_action<F>(ui: &Rc<Ui>, name: &str, handler: F)
+where
+    F: Fn(&Rc<Ui>) + 'static,
+{
+    let weak = Rc::downgrade(ui);
+    let action = gio::SimpleAction::new(name, None);
+    action.connect_activate(move |_, _| {
+        if let Some(ui) = weak.upgrade() {
+            handler(&ui);
+        }
+    });
+    ui.window.add_action(&action);
 }
 
 fn wire_shortcuts(ui: &Rc<Ui>) {
@@ -1012,8 +1014,8 @@ fn clear_main_playlist(ui: &Rc<Ui>) {
     ui.queue.borrow_mut().clear();
     ui.queue_index.set(0);
     ui.eos_handled.set(false);
-    ui.header_title.set_text("Nothing playing");
-    ui.queue_indicator.set_text("");
+    ui.header_title.set_title("Nothing playing");
+    ui.header_title.set_subtitle("");
     refresh_main_playlist(ui);
     ui.status.set_text("Playlist cleared");
 }
@@ -1052,28 +1054,18 @@ fn wire_devices(ui: &Rc<Ui>) {
 }
 
 fn show_about(parent: &adw::ApplicationWindow) {
-    let window = gtk::Window::builder()
-        .title("About Pictor")
+    let window = adw::AboutWindow::builder()
         .transient_for(parent)
-        .default_width(420)
+        .modal(true)
+        .application_name("Pictor")
+        .application_icon("org.siriusos.Pictor")
+        .developer_name("Sirius OS")
+        .version(env!("CARGO_PKG_VERSION"))
+        .copyright("© 2026 Sirius OS contributors")
+        .comments("Local video player for Sirius OS\nPowered by Rust, GTK4 and GStreamer")
+        .website("https://github.com/jonathonp3/sirius-os-video")
+        .license_type(gtk::License::MitX11)
         .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    content.set_margin_top(24);
-    content.set_margin_bottom(24);
-    content.set_margin_start(24);
-    content.set_margin_end(24);
-    let title = gtk::Label::new(Some("Pictor"));
-    title.add_css_class("title-1");
-    let version = gtk::Label::new(Some(&format!("Version {}", env!("CARGO_PKG_VERSION"))));
-    let comment = gtk::Label::new(Some(
-        "Local video player for Sirius OS\nPowered by Rust, GTK4 and GStreamer",
-    ));
-    comment.set_wrap(true);
-    comment.add_css_class("dim-label");
-    content.append(&title);
-    content.append(&version);
-    content.append(&comment);
-    window.set_child(Some(&content));
     window.present();
 }
 
@@ -1889,7 +1881,7 @@ fn wire_transport(
     stop.connect_clicked(move |_| {
         save_resume(&u);
         let _ = u.player.borrow_mut().stop();
-        u.header_title.set_text("Nothing playing");
+        u.header_title.set_title("Nothing playing");
     });
     let u = ui.clone();
     progress.connect_change_value(move |_, _, value| {
@@ -2405,7 +2397,7 @@ fn open_path(ui: &Rc<Ui>, path: &std::path::Path) {
                 .to_string_lossy()
                 .to_string()
         });
-    ui.header_title.set_text(&title);
+    ui.header_title.set_title(&title);
 }
 
 fn media_summary(info: &MediaInfo) -> String {
@@ -2536,7 +2528,7 @@ fn refresh_current_metadata(ui: &Rc<Ui>, path: &Path) {
                     .to_string_lossy()
                     .to_string()
             });
-        ui.header_title.set_text(&title);
+        ui.header_title.set_title(&title);
     }
     update_album_art(ui, path, info.as_ref());
 }
@@ -2606,13 +2598,15 @@ fn poll(ui: &Rc<Ui>) {
             format!("Queue {}/{} · {}", index + 1, queue.len(), title)
         }
     };
-    ui.queue_indicator.set_text(&queue_text);
-    ui.play_button.set_label(if state.state == "playing" {
-        "Pause"
-    } else {
-        "Play"
-    });
+    ui.header_title.set_subtitle(&queue_text);
     let playing = state.state == "playing";
+    ui.play_button.set_icon_name(if playing {
+        "media-playback-pause-symbolic"
+    } else {
+        "media-playback-start-symbolic"
+    });
+    ui.play_button
+        .set_tooltip_text(Some(if playing { "Pause" } else { "Play" }));
     ui.header_play.set_icon_name(if playing {
         "media-playback-pause-symbolic"
     } else {
@@ -2755,7 +2749,7 @@ fn handle_mpris_commands(ui: &Rc<Ui>) {
             MprisCommand::Stop => {
                 save_resume(ui);
                 let _ = ui.player.borrow_mut().stop();
-                ui.header_title.set_text("Nothing playing");
+                ui.header_title.set_title("Nothing playing");
             }
             MprisCommand::Next => play_step(ui, 1, true),
             MprisCommand::Previous => play_step(ui, -1, true),
@@ -3561,7 +3555,7 @@ fn confirm_delete_playlist(
     content: &gtk::ListBox,
     label: &gtk::Label,
     status: &gtk::Label,
-    parent: &gtk::Window,
+    parent: &impl IsA<gtk::Window>,
     playlist_id: i64,
     playlist_name: &str,
 ) {
@@ -3629,12 +3623,16 @@ fn clear_list(list: &gtk::ListBox) {
 }
 
 fn open_library_window(ui: &Rc<Ui>) {
-    let window = gtk::Window::builder()
+    let window = adw::Window::builder()
         .title("Pictor Library")
         .transient_for(&ui.window)
         .default_width(1050)
         .default_height(680)
         .build();
+    let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&adw::WindowTitle::new("Library", "")));
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
     let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 8);
     sidebar.set_margin_top(10);
     sidebar.set_margin_bottom(10);
@@ -3715,7 +3713,8 @@ fn open_library_window(ui: &Rc<Ui>) {
     paned.set_start_child(Some(&sidebar));
     paned.set_end_child(Some(&right));
     paned.set_position(280);
-    window.set_child(Some(&paned));
+    toolbar.set_content(Some(&paned));
+    window.set_content(Some(&toolbar));
 
     let state = Rc::new(RefCell::new(LibraryState {
         mode: LibraryMode::Directory(PathBuf::new()),

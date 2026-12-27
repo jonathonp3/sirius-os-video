@@ -22,7 +22,7 @@ sirius-os-video/
 Keep both repositories cloned side by side. The AppImage workflow checks out
 both automatically.
 
-**Download:** [Pictor 0.8.17 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.17.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
+**Download:** [Pictor 0.8.18 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.18.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
 
 ## Stage 2
 
@@ -41,6 +41,7 @@ Implemented:
 - Audio-device picker
 - Media information: video/audio codec, resolution, duration, bitrate
 - GTK Pictor window with embedded `gtk4paintablesink` video surface
+- GNOME-style icon header and main menu, icon transport controls, Adwaita Preferences and Library windows, and a native About window
 - Fullscreen, About, keyboard transport shortcuts and window-size persistence
 - Compact window mode: minimum window is 482×320 with icon header controls and horizontally scrollable lower control rows
 - Volume persistence
@@ -61,7 +62,7 @@ Implemented:
 - Correct audio/video clock sync in the in-process player
 - Audio/subtitle stream labels refresh from real stream metadata
 - Desktop MIME associations for common video/audio containers
-- Settings dialog for volume, output device, resume behavior, window size, default-player setup and update checks
+- Adwaita preferences window for volume, output device, resume behavior, window size, default-player setup and update checks
 - Resume positions with automatic resume and a visible resume status
 - Tray icon with Show, Hide to tray, and Quit; closing the main window keeps music playing in the tray, with an optional Close window to tray setting for other media
 - Album art from embedded tags, folder cover images, or an optional online art-only lookup, cached locally
@@ -97,17 +98,17 @@ contract and update procedure.
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.17.AppImage
-Pictor-0.8.17.AppImage.zsync
-Pictor-0.8.17.AppImage.sha256
+Pictor-0.8.18.AppImage
+Pictor-0.8.18.AppImage.zsync
+Pictor-0.8.18.AppImage.sha256
 ```
 
 For manual testing, download the AppImage, verify its checksum, make it
 executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.17.AppImage
-./Pictor-0.8.17.AppImage
+chmod +x Pictor-0.8.18.AppImage
+./Pictor-0.8.18.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.

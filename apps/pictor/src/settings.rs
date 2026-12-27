@@ -18,37 +18,37 @@ const VIDEO_MIME_TYPES: &[&str] = &[
 ];
 
 pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
-    let window = gtk::Window::builder()
+    let window = adw::Window::builder()
         .title("Pictor Settings")
         .transient_for(&ui.window)
         .modal(true)
-        .default_width(500)
-        .default_height(650)
+        .default_width(560)
+        .default_height(720)
         .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    content.set_margin_top(18);
-    content.set_margin_bottom(18);
-    content.set_margin_start(20);
-    content.set_margin_end(20);
+    let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&adw::WindowTitle::new("Settings", "")));
+    let page = adw::PreferencesPage::new();
 
-    content.append(&section("PLAYBACK"));
-    let volume_label = gtk::Label::new(None);
-    volume_label.set_xalign(0.0);
+    let playback_group = adw::PreferencesGroup::new();
+    playback_group.set_title("Playback");
     let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
     volume.set_draw_value(false);
-    volume.set_hexpand(true);
+    volume.set_size_request(190, -1);
+    volume.set_valign(gtk::Align::Center);
     let current_volume = ui.player.borrow().volume();
     volume.set_value(current_volume);
-    volume_label.set_text(&format!("Volume · {}%", (current_volume * 100.0).round()));
-    content.append(&volume_label);
-    content.append(&volume);
+    let volume_row = adw::ActionRow::new();
+    volume_row.set_title("Volume");
+    volume_row.set_subtitle(&format!("{}%", (current_volume * 100.0).round()));
+    volume_row.add_suffix(&volume);
+    playback_group.add(&volume_row);
     {
         let u = ui.clone();
-        let label = volume_label.clone();
+        let row = volume_row.clone();
         let main_volume = ui.volume.clone();
         volume.connect_value_changed(move |scale| {
             let value = scale.value();
-            label.set_text(&format!("Volume · {}%", (value * 100.0).round()));
+            row.set_subtitle(&format!("{}%", (value * 100.0).round()));
             u.player.borrow().set_volume(value);
             main_volume.set_value(value);
             set_setting(&u.client, "volume", value.to_string());
@@ -65,10 +65,10 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
     let device = gtk::DropDown::from_strings(&refs);
     device.set_selected(ui.device.selected());
     device.set_sensitive(!devices.is_empty());
-    let device_label = gtk::Label::new(Some("Output device"));
-    device_label.set_xalign(0.0);
-    content.append(&device_label);
-    content.append(&device);
+    let device_row = adw::ActionRow::new();
+    device_row.set_title("Output device");
+    device_row.add_suffix(&device);
+    playback_group.add(&device_row);
     {
         let u = ui.clone();
         let main_device = ui.device.clone();
@@ -83,33 +83,32 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
         });
     }
 
-    let resume = gtk::Switch::new();
+    let resume = adw::SwitchRow::new();
+    resume.set_title("Resume playback from the last position");
     resume.set_active(ui.resume_enabled.get());
-    resume.set_halign(gtk::Align::End);
-    let resume_row = row("Resume playback from the last position", &resume);
-    content.append(&resume_row);
+    playback_group.add(&resume);
     {
         let u = ui.clone();
-        resume.connect_active_notify(move |switch| {
-            let enabled = switch.is_active();
+        resume.connect_active_notify(move |row| {
+            let enabled = row.is_active();
             u.resume_enabled.set(enabled);
-            set_setting(&u.client, "resume_enabled", if enabled { "1" } else { "0" });
+            set_setting(
+                &u.client,
+                "resume_enabled",
+                if enabled { "1" } else { "0" },
+            );
         });
     }
 
-    let decode_label = gtk::Label::new(Some("Video decoding"));
-    decode_label.set_xalign(0.0);
     let decode = gtk::DropDown::from_strings(&["Auto", "Prefer hardware", "Software only"]);
     decode.set_selected(ui.decode_mode.get().index());
-    content.append(&decode_label);
-    content.append(&decode);
-    let decode_note = gtk::Label::new(Some(
+    let decode_row = adw::ActionRow::new();
+    decode_row.set_title("Video decoding");
+    decode_row.set_subtitle(
         "Auto lets GStreamer choose its preferred decoder and fall back to software when needed. Prefer hardware raises hardware decoders; Software only forces CPU decoding. Switching reopens the current file at the same position.",
-    ));
-    decode_note.set_xalign(0.0);
-    decode_note.set_wrap(true);
-    decode_note.add_css_class("dim-label");
-    content.append(&decode_note);
+    );
+    decode_row.add_suffix(&decode);
+    playback_group.add(&decode_row);
     {
         let u = ui.clone();
         decode.connect_selected_notify(move |drop| {
@@ -125,24 +124,21 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
             }
         });
     }
+    page.add(&playback_group);
 
-    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    content.append(&section("ALBUM ART"));
-    let download_art = gtk::Switch::new();
-    download_art.set_active(ui.download_album_art.get());
-    download_art.set_halign(gtk::Align::End);
-    content.append(&row("Download missing album art", &download_art));
-    let art_note = gtk::Label::new(Some(
+    let album_art_group = adw::PreferencesGroup::new();
+    album_art_group.set_title("Album art");
+    album_art_group.set_description(Some(
         "When no embedded or folder cover exists, Pictor looks up album art online and caches the image locally. Only album art is downloaded; audio tags are not changed automatically.",
     ));
-    art_note.set_xalign(0.0);
-    art_note.set_wrap(true);
-    art_note.add_css_class("dim-label");
-    content.append(&art_note);
+    let download_art = adw::SwitchRow::new();
+    download_art.set_title("Download missing album art");
+    download_art.set_active(ui.download_album_art.get());
+    album_art_group.add(&download_art);
     {
         let u = ui.clone();
-        download_art.connect_active_notify(move |switch| {
-            let enabled = switch.is_active();
+        download_art.connect_active_notify(move |row| {
+            let enabled = row.is_active();
             u.download_album_art.set(enabled);
             set_setting(
                 &u.client,
@@ -154,24 +150,21 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
             }
         });
     }
+    page.add(&album_art_group);
 
-    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    content.append(&section("SUBTITLES"));
-    let auto_load_subtitles = gtk::Switch::new();
-    auto_load_subtitles.set_active(ui.auto_load_subtitles.get());
-    auto_load_subtitles.set_halign(gtk::Align::End);
-    content.append(&row("Load matching subtitle files", &auto_load_subtitles));
-    let subtitle_note = gtk::Label::new(Some(
+    let subtitles_group = adw::PreferencesGroup::new();
+    subtitles_group.set_title("Subtitles");
+    subtitles_group.set_description(Some(
         "A same-name .srt, .vtt, .ass or .ssa file next to the video is loaded automatically.",
     ));
-    subtitle_note.set_xalign(0.0);
-    subtitle_note.set_wrap(true);
-    subtitle_note.add_css_class("dim-label");
-    content.append(&subtitle_note);
+    let auto_load_subtitles = adw::SwitchRow::new();
+    auto_load_subtitles.set_title("Load matching subtitle files");
+    auto_load_subtitles.set_active(ui.auto_load_subtitles.get());
+    subtitles_group.add(&auto_load_subtitles);
     {
         let u = ui.clone();
-        auto_load_subtitles.connect_active_notify(move |switch| {
-            let enabled = switch.is_active();
+        auto_load_subtitles.connect_active_notify(move |row| {
+            let enabled = row.is_active();
             u.auto_load_subtitles.set(enabled);
             set_setting(
                 &u.client,
@@ -181,8 +174,6 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
         });
     }
     let subtitle_style = ui.player.borrow().subtitle_style();
-    let font_size_label = gtk::Label::new(Some("Subtitle font size"));
-    font_size_label.set_xalign(0.0);
     let font_size =
         gtk::DropDown::from_strings(&["Default", "Small", "Medium", "Large", "Extra large"]);
     const SUBTITLE_FONT_SIZES: [i32; 5] = [0, 18, 24, 30, 36];
@@ -191,8 +182,10 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
         .position(|size| *size == subtitle_style.font_size)
         .unwrap_or(0) as u32;
     font_size.set_selected(font_size_index);
-    content.append(&font_size_label);
-    content.append(&font_size);
+    let font_size_row = adw::ActionRow::new();
+    font_size_row.set_title("Subtitle font size");
+    font_size_row.add_suffix(&font_size);
+    subtitles_group.add(&font_size_row);
     {
         let u = ui.clone();
         font_size.connect_selected_notify(move |drop| {
@@ -208,15 +201,15 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
             set_setting(&u.client, "subtitle_font_size", size.to_string());
         });
     }
-    let outline = gtk::Switch::new();
+    let outline = adw::SwitchRow::new();
+    outline.set_title("Subtitle outline");
     outline.set_active(subtitle_style.outline);
-    outline.set_halign(gtk::Align::End);
-    content.append(&row("Subtitle outline", &outline));
+    subtitles_group.add(&outline);
     {
         let u = ui.clone();
-        outline.connect_active_notify(move |switch| {
+        outline.connect_active_notify(move |row| {
             let mut style = u.player.borrow().subtitle_style();
-            style.outline = switch.is_active();
+            style.outline = row.is_active();
             u.player.borrow_mut().set_subtitle_style(style);
             set_setting(
                 &u.client,
@@ -225,15 +218,15 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
             );
         });
     }
-    let background = gtk::Switch::new();
+    let background = adw::SwitchRow::new();
+    background.set_title("Subtitle background");
     background.set_active(subtitle_style.background);
-    background.set_halign(gtk::Align::End);
-    content.append(&row("Subtitle background", &background));
+    subtitles_group.add(&background);
     {
         let u = ui.clone();
-        background.connect_active_notify(move |switch| {
+        background.connect_active_notify(move |row| {
             let mut style = u.player.borrow().subtitle_style();
-            style.background = switch.is_active();
+            style.background = row.is_active();
             u.player.borrow_mut().set_subtitle_style(style);
             set_setting(
                 &u.client,
@@ -242,17 +235,18 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
             );
         });
     }
+    page.add(&subtitles_group);
 
-    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    content.append(&section("WINDOW"));
-    let remember = gtk::Switch::new();
+    let window_group = adw::PreferencesGroup::new();
+    window_group.set_title("Window");
+    let remember = adw::SwitchRow::new();
+    remember.set_title("Remember window size");
     remember.set_active(ui.remember_window.get());
-    remember.set_halign(gtk::Align::End);
-    content.append(&row("Remember window size", &remember));
+    window_group.add(&remember);
     {
         let u = ui.clone();
-        remember.connect_active_notify(move |switch| {
-            let enabled = switch.is_active();
+        remember.connect_active_notify(move |row| {
+            let enabled = row.is_active();
             u.remember_window.set(enabled);
             set_setting(
                 &u.client,
@@ -261,126 +255,97 @@ pub fn open(ui: &Rc<Ui>, app: &adw::Application) {
             );
         });
     }
-    let reset_size = gtk::Button::with_label("Reset window size");
-    let reset_label = gtk::Label::new(Some("The saved size is 1180×760."));
-    reset_label.set_xalign(0.0);
-    reset_label.add_css_class("dim-label");
+    let reset_size = gtk::Button::with_label("Reset");
+    let reset_size_row = adw::ActionRow::new();
+    reset_size_row.set_title("Reset window size");
+    reset_size_row.set_subtitle("The saved size is 1180×760.");
+    reset_size_row.add_suffix(&reset_size);
+    window_group.add(&reset_size_row);
     {
-        let label = reset_label.clone();
+        let row = reset_size_row.clone();
         reset_size.connect_clicked(move |_| {
             save_window_size(1180, 760);
-            label.set_text("Saved window size reset to 1180×760 for the next launch.");
+            row.set_subtitle("Saved window size reset to 1180×760 for the next launch.");
         });
     }
-    content.append(&reset_size);
-    content.append(&reset_label);
+    page.add(&window_group);
 
-    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    content.append(&section("DESKTOP"));
-    let integration = gtk::Label::new(Some(if ui.tray_ready {
+    let desktop_group = adw::PreferencesGroup::new();
+    desktop_group.set_title("Desktop");
+    desktop_group.set_description(Some(if ui.tray_ready {
         "Tray icon active. Closing the window while music is playing keeps it running in the tray. Other windows quit unless Close window to tray is enabled."
     } else {
         "Tray unavailable; closing the window quits Pictor."
     }));
-    integration.set_xalign(0.0);
-    integration.set_wrap(true);
-    integration.add_css_class("dim-label");
-    content.append(&integration);
-    let close_to_tray = gtk::Switch::new();
+    let close_to_tray = adw::SwitchRow::new();
+    close_to_tray.set_title("Close window to tray");
     close_to_tray.set_active(ui.close_to_tray.get());
-    close_to_tray.set_halign(gtk::Align::End);
     close_to_tray.set_sensitive(ui.tray_ready);
-    content.append(&row("Close window to tray", &close_to_tray));
+    desktop_group.add(&close_to_tray);
     {
         let u = ui.clone();
-        close_to_tray.connect_active_notify(move |switch| {
-            let enabled = switch.is_active();
+        close_to_tray.connect_active_notify(move |row| {
+            let enabled = row.is_active();
             u.close_to_tray.set(enabled);
             set_setting(&u.client, "close_to_tray", if enabled { "1" } else { "0" });
         });
     }
-    let default_player = gtk::Button::with_label("Set as default video player");
-    let desktop_status = gtk::Label::new(Some(
-        "Open With is provided by the installed desktop entry.",
-    ));
-    desktop_status.set_xalign(0.0);
-    desktop_status.set_wrap(true);
-    desktop_status.add_css_class("dim-label");
+    let default_player = gtk::Button::with_label("Set as Default");
+    let default_player_row = adw::ActionRow::new();
+    default_player_row.set_title("Default video player");
+    default_player_row.set_subtitle("Open With is provided by the installed desktop entry.");
+    default_player_row.add_suffix(&default_player);
+    desktop_group.add(&default_player_row);
     {
-        let label = desktop_status.clone();
-        default_player.connect_clicked(move |_| set_default_player(&label));
+        let row = default_player_row.clone();
+        default_player.connect_clicked(move |_| set_default_player(&row));
     }
-    content.append(&default_player);
-    content.append(&desktop_status);
+    page.add(&desktop_group);
 
-    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    content.append(&section("UPDATES"));
-    let version = gtk::Label::new(Some(&format!(
-        "Running Pictor {}",
-        env!("CARGO_PKG_VERSION")
-    )));
-    version.set_xalign(0.0);
-    content.append(&version);
-    let update_note = gtk::Label::new(Some(
+    let updates_group = adw::PreferencesGroup::new();
+    updates_group.set_title("Updates");
+    updates_group.set_description(Some(
         "Gearlever updates Pictor. A running window keeps using the old version until you restart it.",
     ));
-    update_note.set_xalign(0.0);
-    update_note.set_wrap(true);
-    update_note.add_css_class("dim-label");
-    content.append(&update_note);
-    let update_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let check_updates = gtk::Button::with_label("Check for updates");
+    let version_row = adw::ActionRow::new();
+    version_row.set_title("Installed version");
+    version_row.set_subtitle(&format!(
+        "Running Pictor {}",
+        env!("CARGO_PKG_VERSION")
+    ));
+    updates_group.add(&version_row);
+    let check_updates = gtk::Button::with_label("Check");
+    let check_updates_row = adw::ActionRow::new();
+    check_updates_row.set_title("Check for updates");
+    check_updates_row.set_subtitle("Look for a newer Pictor release.");
+    check_updates_row.add_suffix(&check_updates);
+    updates_group.add(&check_updates_row);
+    {
+        let row = check_updates_row.clone();
+        check_updates.connect_clicked(move |_| check_for_updates(&row));
+    }
     let restart = gtk::Button::with_label(if std::env::var_os("APPIMAGE").is_some() {
         "Restart Pictor"
     } else {
         "Quit Pictor"
     });
-    update_buttons.append(&check_updates);
-    update_buttons.append(&restart);
-    let update_status = gtk::Label::new(None);
-    update_status.set_xalign(0.0);
-    update_status.set_wrap(true);
-    {
-        let label = update_status.clone();
-        check_updates.connect_clicked(move |_| check_for_updates(&label));
-    }
+    let restart_row = adw::ActionRow::new();
+    restart_row.set_title("Restart");
+    restart_row.set_subtitle("Restart to apply updates.");
+    restart_row.add_suffix(&restart);
+    updates_group.add(&restart_row);
     {
         let u = ui.clone();
         let a = app.clone();
         restart.connect_clicked(move |_| restart_pictor(&u, &a));
     }
-    content.append(&update_buttons);
-    content.append(&update_status);
+    page.add(&updates_group);
 
-    let close = gtk::Button::with_label("Close");
-    close.set_halign(gtk::Align::End);
-    let close_window = window.clone();
-    close.connect_clicked(move |_| close_window.close());
-    content.append(&close);
-
-    let scroll = gtk::ScrolledWindow::new();
-    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scroll.set_vexpand(true);
-    scroll.set_child(Some(&content));
-    window.set_child(Some(&scroll));
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&page));
+    window.set_content(Some(&toolbar));
     window.present();
-}
-
-fn section(title: &str) -> gtk::Label {
-    let label = gtk::Label::new(Some(title));
-    label.set_xalign(0.0);
-    label.add_css_class("section-title");
-    label
-}
-
-fn row(label: &str, control: &gtk::Switch) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    let title = gtk::Label::new(Some(label));
-    title.set_xalign(0.0);
-    title.set_hexpand(true);
-    row.append(&title);
-    row.append(control);
-    row
 }
 
 fn desktop_entry_available(desktop_id: &str) -> bool {
@@ -428,9 +393,9 @@ fn set_mime_default(mime: &str, desktop_id: &str) -> Result<(), String> {
     }
 }
 
-fn set_default_player(status: &gtk::Label) {
+fn set_default_player(status: &adw::ActionRow) {
     let Some(desktop_id) = pictor_desktop_id() else {
-        status.set_text(
+        status.set_subtitle(
             "No installed Pictor desktop entry found; integrate Pictor with Gearlever first.",
         );
         return;
@@ -442,17 +407,17 @@ fn set_default_player(status: &gtk::Label) {
         }
     }
     if failed == 0 {
-        status.set_text("Pictor is now the default player for common video formats.");
+        status.set_subtitle("Pictor is now the default player for common video formats.");
     } else {
-        status.set_text(&format!(
+        status.set_subtitle(&format!(
             "Could not set {failed} of {} video associations. Check the install and try again.",
             VIDEO_MIME_TYPES.len()
         ));
     }
 }
 
-fn check_for_updates(status: &gtk::Label) {
-    status.set_text("Checking for updates…");
+fn check_for_updates(status: &adw::ActionRow) {
+    status.set_subtitle("Checking for updates…");
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let result = std::process::Command::new("curl")
@@ -488,23 +453,23 @@ fn check_for_updates(status: &gtk::Label) {
             Ok(Some(latest)) => {
                 let current = env!("CARGO_PKG_VERSION");
                 if version_newer(&latest, current) {
-                    status.set_text(&format!(
+                    status.set_subtitle(&format!(
                         "Pictor {latest} is available. Update through Gearlever, then restart Pictor."
                     ));
                 } else {
-                    status.set_text(&format!("Pictor is up to date ({current})."));
+                    status.set_subtitle(&format!("Pictor is up to date ({current})."));
                 }
                 glib::ControlFlow::Break
             }
             Ok(None) => {
-                status.set_text(
+                status.set_subtitle(
                     "Could not check for updates. Open the releases page in your browser.",
                 );
                 glib::ControlFlow::Break
             }
             Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
             Err(TryRecvError::Disconnected) => {
-                status.set_text("Update check stopped unexpectedly.");
+                status.set_subtitle("Update check stopped unexpectedly.");
                 glib::ControlFlow::Break
             }
         },
