@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.19" date="2026-12-28">
+      <description><p>Fix the missing About window icon in AppImages by exporting XDG_DATA_DIRS and registering the bundled icon-theme path. Add docs/about-icon.md with diagnosis and re-check steps for future GNOME/libadwaita changes.</p></description>
+    </release>
     <release version="0.8.18" date="2026-12-27">
       <description><p>Apply GNOME-style styling to Pictor: native window titles, main menu and About window, icon transport controls, Adwaita Preferences and Library windows, and a bottom status bar.</p></description>
     </release>

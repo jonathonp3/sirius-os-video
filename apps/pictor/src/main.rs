@@ -183,7 +183,35 @@ fn open_files(app: &adw::Application, files: &[gtk::gio::File], _hint: &str) {
     ui.window.present();
 }
 
+/// Make the icon shipped beside the executable discoverable by `GtkIconTheme`.
+///
+/// `AdwAboutWindow` renders the application icon by resolving the
+/// `application_icon` (or `application-icon`) property through the icon theme.
+/// In an AppImage the icon lives in `<AppDir>/usr/share/icons/hicolor`, and
+/// AppRun adds that directory to `XDG_DATA_DIRS`. This adds the same directory
+/// directly as a theme search path, for launchers that bypass AppRun and for
+/// extracted or system-installed builds where the icon sits next to the binary.
+fn register_bundled_icon_path() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(usr) = exe.parent().and_then(Path::parent) else {
+        return;
+    };
+    let icons = usr.join("share/icons");
+    if !icons.join("hicolor").is_dir() {
+        return;
+    }
+    // hicolor has to be a subdirectory of the added path; adding
+    // `.../icons/hicolor` itself does not work.
+    let Some(display) = gtk::gdk::Display::default() else {
+        return;
+    };
+    gtk::IconTheme::for_display(&display).add_search_path(&icons);
+}
+
 fn build_ui(app: &adw::Application) {
+    register_bundled_icon_path();
     let client = match Client::connect_default() {
         Ok(client) => client,
         Err(error) => {

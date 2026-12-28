@@ -22,6 +22,11 @@ cp "$APPDIR/usr/share/icons/hicolor/256x256/apps/org.siriusos.Pictor.png" "$APPD
 cat > "$APPDIR/AppRun" <<'RUN'
 #!/bin/sh
 HERE=$(dirname "$(readlink -f "$0")")
+# AdwAboutWindow resolves its application icon through GtkIconTheme, not via
+# the desktop entry's Icon= key. Gearlever writes an absolute Icon= path, so
+# the bundled hicolor icon is only visible to the app when its data dir is on
+# the icon search path. See docs/about-icon.md.
+export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 SOCKET_DIR="${XDG_RUNTIME_DIR:-/tmp}"
 SOCKET="$SOCKET_DIR/sirius-video.sock"
 if ! "$HERE/usr/lib/sirius-video/sirius-video" --ping --socket "$SOCKET" >/dev/null 2>&1; then

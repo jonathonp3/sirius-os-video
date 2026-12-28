@@ -22,7 +22,7 @@ sirius-os-video/
 Keep both repositories cloned side by side. The AppImage workflow checks out
 both automatically.
 
-**Download:** [Pictor 0.8.18 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.18.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
+**Download:** [Pictor 0.8.19 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.19.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
 
 ## Stage 2
 
@@ -95,20 +95,24 @@ Gearlever is the supported way to install and update Pictor. See
 [docs/gearlever-releases.md](docs/gearlever-releases.md) for the release
 contract and update procedure.
 
+The About window resolves its icon through the icon theme rather than the
+desktop entry's `Icon=` path; see [docs/about-icon.md](docs/about-icon.md) if
+it shows a missing-image placeholder after a GNOME/libadwaita change.
+
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.18.AppImage
-Pictor-0.8.18.AppImage.zsync
-Pictor-0.8.18.AppImage.sha256
+Pictor-0.8.19.AppImage
+Pictor-0.8.19.AppImage.zsync
+Pictor-0.8.19.AppImage.sha256
 ```
 
 For manual testing, download the AppImage, verify its checksum, make it
 executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.18.AppImage
-./Pictor-0.8.18.AppImage
+chmod +x Pictor-0.8.19.AppImage
+./Pictor-0.8.19.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
