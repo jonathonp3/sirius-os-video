@@ -39,7 +39,6 @@ jobs:
             gcc gcc-c++ make cargo rust \
             libxkbcommon-devel wayland-devel libX11-devel \
             libXcursor-devel libXi-devel libXrandr-devel mesa-libGL-devel
-      - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p pictor -p sirius-video-engine
       - run: bash apps/pictor/packaging/package-appimage.sh
       - run: |
@@ -56,6 +55,7 @@ jobs:
       - name: Prune older Pictor assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           for asset in $(gh release view latest --json assets --jq '.assets[].name'); do
