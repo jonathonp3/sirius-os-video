@@ -14,6 +14,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    # Keep this in sync with the BlueBuild Fedora release.
+    container: registry.fedoraproject.org/fedora:45
     defaults:
       run:
         working-directory: sirius-os-video
@@ -25,16 +27,18 @@ jobs:
         with:
           repository: jonathonp3/sirius-os-media
           path: sirius-os-media
-      - name: Install build dependencies
+      - name: Install Fedora build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev pkg-config \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            libgstreamer-plugins-bad1.0-dev gstreamer1.0-plugins-bad \
-            gstreamer1.0-plugins-good gstreamer1.0-libav zsync git curl \
-            build-essential libxkbcommon-dev libwayland-dev libx11-dev \
-            libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev
-      - uses: dtolnay/rust-toolchain@stable
+          dnf install -y \
+            gtk4-devel libadwaita-devel pkgconf-pkg-config \
+            gstreamer1-devel gstreamer1-plugins-base-devel \
+            gstreamer1-plugins-bad-free-devel \
+            gstreamer1-plugins-bad-free gstreamer1-plugins-good \
+            gstreamer1-plugin-libav gstreamer1-plugin-gtk4 \
+            zsync git curl ca-certificates gh file squashfs-tools \
+            gcc gcc-c++ make cargo rust \
+            libxkbcommon-devel wayland-devel libX11-devel \
+            libXcursor-devel libXi-devel libXrandr-devel mesa-libGL-devel
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p pictor -p sirius-video-engine
       - run: bash apps/pictor/packaging/package-appimage.sh
