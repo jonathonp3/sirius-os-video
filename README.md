@@ -122,6 +122,20 @@ Fedora's Rust, GTK4/libadwaita, and GStreamer development packages. The runtime
 libraries and plugins still come from the host Fedora system; the build
 container only ensures the compiled binary matches that stack.
 
+## COPR RPM
+
+Pictor is also available as the `sirius-os-video` RPM from the Sirius COPR
+project:
+
+```bash
+sudo dnf copr enable jonathonp3/sirius-os
+sudo dnf install sirius-os-video
+```
+
+The RPM pulls in the required GTK4, libadwaita, and GStreamer runtime
+packages. The GStreamer `-devel` packages are build-time only and are not
+installed into the base image.
+
 ## Codec installation help (Fedora)
 
 The in-app **Tools → Codec support** dialog detects Fedora Silverblue/Atomic
