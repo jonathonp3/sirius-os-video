@@ -99,7 +99,17 @@ impl Player {
             gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
             gst::ClockTime::from_mseconds(position_ms.max(0) as u64),
         )?;
+        self.clear_eos_after_seek();
         Ok(())
+    }
+
+    fn clear_eos_after_seek(&self) {
+        // A successful seek leaves EOS. Drop both the cached flag and any
+        // queued EOS event so the daemon does not report the old ended state.
+        self.eos.store(false, Ordering::SeqCst);
+        if let Some(bus) = self.playbin.bus() {
+            while bus.pop_filtered(&[gst::MessageType::Eos]).is_some() {}
+        }
     }
 
     fn devices(&self) -> Result<Vec<AudioDevice>> {

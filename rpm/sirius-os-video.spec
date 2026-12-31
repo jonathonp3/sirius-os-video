@@ -104,6 +104,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-video/README.md
 
 %changelog
+* Thu Dec 31 2026 Jonathon P <jonathon@sirius-os> - 0.8.22-1
+- Fix playback after seeking backward from the end of a video.
+- Clear cached EOS state and queued EOS messages when a seek succeeds.
+
 * Tue Dec 29 2026 Jonathon P <jonathon@sirius-os> - 0.8.20-1
 - Add the initial COPR RPM build for Pictor.
 - Build with vendored Cargo dependencies for offline builds.

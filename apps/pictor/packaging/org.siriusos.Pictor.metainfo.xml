@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.22" date="2026-12-31">
+      <description><p>Fix playback after seeking backward from the end of a video. Clear the cached end-of-stream state and any queued EOS messages so seeking resumes playback instead of treating it as still ended or auto-advancing the queue.</p></description>
+    </release>
     <release version="0.8.21" date="2026-12-31">
       <description><p>Follow GNOME's gtk-theme and light/dark mode with the bundled Sweet and Space-dark libadwaita color overlays, with per-user theme file overrides.</p></description>
     </release>

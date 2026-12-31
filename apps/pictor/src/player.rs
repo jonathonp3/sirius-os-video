@@ -240,7 +240,18 @@ impl LocalPlayer {
                 gst::ClockTime::NONE,
             )
             .map_err(|error| anyhow::anyhow!("{error}"))?;
+        self.clear_eos_after_seek();
         Ok(())
+    }
+
+    fn clear_eos_after_seek(&self) {
+        // A successful seek leaves EOS. Drop both the cached flag and any
+        // queued EOS event so the UI does not treat the seek as still ended
+        // or advance to the next queue item.
+        self.eos.store(false, Ordering::SeqCst);
+        if let Some(bus) = self.playbin.bus() {
+            while bus.pop_filtered(&[gst::MessageType::Eos]).is_some() {}
+        }
     }
 
     pub fn rate(&self) -> f64 {
@@ -769,4 +780,67 @@ fn track_label(language: Option<&str>, codec: Option<&str>, channels: Option<u32
         parts.push(format!("{channels} ch"));
     }
     parts.join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    fn write_test_wav(path: &Path) {
+        let sample_rate = 8_000u32;
+        let samples = 1_600u32;
+        let data_len = samples * 2;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        wav.resize(44 + data_len as usize, 0);
+        std::fs::write(path, wav).unwrap();
+    }
+
+    #[test]
+    fn seek_after_eos_clears_eos_state() {
+        gst::init().unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "pictor-eos-test-{}-{}.wav",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        write_test_wav(&path);
+
+        let video_sink = gst::ElementFactory::make("fakesink").build().unwrap();
+        video_sink.set_property("sync", false);
+        let mut player = LocalPlayer::new(&video_sink).unwrap();
+        let audio_sink = gst::ElementFactory::make("fakesink").build().unwrap();
+        audio_sink.set_property("sync", false);
+        player.playbin.set_property("audio-sink", Some(&audio_sink));
+
+        let uri = gst::glib::filename_to_uri(&path, None).unwrap();
+        player.open(&uri, None).unwrap();
+        player.play().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !player.state().eos && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(player.state().eos, "test audio did not reach EOS");
+
+        player.seek(0).unwrap();
+        assert!(!player.state().eos, "seek after EOS left stale EOS state");
+        player.stop().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
 }
