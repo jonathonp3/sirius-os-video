@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.21" date="2026-12-31">
+      <description><p>Follow GNOME's gtk-theme and light/dark mode with the bundled Sweet and Space-dark libadwaita color overlays, with per-user theme file overrides.</p></description>
+    </release>
     <release version="0.8.20" date="2026-12-29">
       <description><p>Build the AppImage in a Fedora 45 container with Fedora's Rust, GTK4/libadwaita, and GStreamer development packages so the binary matches the Fedora runtime stack.</p></description>
     </release>

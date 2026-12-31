@@ -22,7 +22,7 @@ sirius-os-video/
 Keep both repositories cloned side by side. The AppImage workflow checks out
 both automatically.
 
-**Download:** [Pictor 0.8.20 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.20.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
+**Download:** [Pictor 0.8.21 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.21.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
 
 ## Stage 2
 
@@ -35,6 +35,7 @@ Implemented:
 - Right-click add selected files to a playlist
 - Ctrl/Shift-click and Shift+Arrow multi-selection
 - Open local media files and folders
+- Automatic Sweet and Space-dark libadwaita color overlays matched to GNOME’s GTK theme and light/dark mode
 - Play, pause, stop, seek, volume
 - Audio and subtitle stream selection
 - Apple Lossless (ALAC) audio playback and codec reporting

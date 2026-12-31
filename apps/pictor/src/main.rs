@@ -21,6 +21,7 @@ thread_local! {
 }
 
 mod player;
+mod system_theme;
 use player::{ActiveDecoder, Chapter, DecodeMode, LocalPlayer, SubtitleStyle, apply_decode_mode};
 mod metadata;
 mod mpris;
@@ -211,6 +212,7 @@ fn register_bundled_icon_path() {
 }
 
 fn build_ui(app: &adw::Application) {
+    system_theme::install();
     register_bundled_icon_path();
     let client = match Client::connect_default() {
         Ok(client) => client,
