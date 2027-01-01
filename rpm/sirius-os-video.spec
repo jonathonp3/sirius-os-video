@@ -104,6 +104,11 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc sirius-os-video/README.md
 
 %changelog
+* Fri Jan 02 2027 Jonathon P <jonathon@sirius-os> - 0.8.23-1
+- Add the headless MCP stdio bridge to the bundled video engine and expose it
+  through the Pictor AppImage for agent control of playback, tracks, audio
+  devices, media info, playlists, and the read-only library.
+
 * Thu Dec 31 2026 Jonathon P <jonathon@sirius-os> - 0.8.22-1
 - Fix playback after seeking backward from the end of a video.
 - Clear cached EOS state and queued EOS messages when a seek succeeds.

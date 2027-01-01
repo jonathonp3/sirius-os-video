@@ -39,6 +39,10 @@ if ! "$HERE/usr/lib/sirius-video/sirius-video" --ping --socket "$SOCKET" >/dev/n
   done
 fi
 export SIRIUS_VIDEO_SOCKET="$SOCKET"
+if [ "${1:-}" = "--mcp" ]; then
+  shift
+  exec "$HERE/usr/lib/sirius-video/sirius-video" --mcp "$@"
+fi
 exec "$HERE/usr/bin/pictor" "$@"
 RUN
 chmod +x "$APPDIR/AppRun"

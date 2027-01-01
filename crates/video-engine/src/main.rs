@@ -11,6 +11,7 @@ use sirius_video_protocol::*;
 
 mod store;
 use store::Store;
+mod agent;
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -476,6 +477,11 @@ fn main() -> Result<()> {
         .position(|arg| arg == "--socket")
         .and_then(|index| args.get(index + 1))
         .map(PathBuf::from);
+    // Handle the MCP bridge before GStreamer initialization so `--mcp` works
+    // without a display or GStreamer plugins and never starts a daemon.
+    if args.iter().any(|arg| arg == "--mcp") {
+        return agent::run_mcp(socket_arg);
+    }
     if args.iter().any(|arg| arg == "--ping") {
         let socket = socket_arg.unwrap_or_else(|| {
             PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))

@@ -22,13 +22,14 @@ sirius-os-video/
 Keep both repositories cloned side by side. The AppImage workflow checks out
 both automatically.
 
-**Download:** [Pictor 0.8.22 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.22.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
+**Download:** [Pictor 0.8.23 AppImage](https://github.com/jonathonp3/sirius-os-video/releases/download/latest/Pictor-0.8.23.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-video/releases/tag/latest)
 
 ## Stage 2
 
 Implemented:
 
 - Engine daemon over Unix-socket JSON-RPC
+- Headless MCP stdio bridge (`sirius-video --mcp`) for agent control
 - Persistent SQLite library roots, playlists and settings
 - Directory browser with folder roots and media filtering
 - Playlist create/rename/delete/import/export/add/remove/reorder in the engine
@@ -118,17 +119,17 @@ it shows a missing-image placeholder after a GNOME/libadwaita change.
 The Pictor AppImage is built by GitHub Actions and published on the `latest` release:
 
 ```text
-Pictor-0.8.22.AppImage
-Pictor-0.8.22.AppImage.zsync
-Pictor-0.8.22.AppImage.sha256
+Pictor-0.8.23.AppImage
+Pictor-0.8.23.AppImage.zsync
+Pictor-0.8.23.AppImage.sha256
 ```
 
 For manual testing, download the AppImage, verify its checksum, make it
 executable and run it:
 
 ```bash
-chmod +x Pictor-0.8.22.AppImage
-./Pictor-0.8.22.AppImage
+chmod +x Pictor-0.8.23.AppImage
+./Pictor-0.8.23.AppImage
 ```
 
 The AppImage uses the host GStreamer plugin stack. The host needs the GTK4 paintablesink plugin, the GStreamer `shm` and `gdp` elements from plugins-bad, the usual runtime codecs, and GTK4/libadwaita libraries. Matching the plugin version to the host runtime avoids cross-version video negotiation errors.
@@ -304,6 +305,36 @@ The default socket is:
 ```text
 $XDG_RUNTIME_DIR/sirius-video.sock
 ```
+
+## Agent support
+
+The `sirius-video` daemon can be controlled headlessly through an MCP stdio
+server:
+
+```bash
+./target/release/sirius-video --mcp
+```
+
+Start the daemon first; `--mcp` never starts one. The bridge speaks
+newline-delimited JSON-RPC 2.0, lists tools while the daemon is closed, and
+returns readable MCP errors when no daemon is reachable. Use
+`--mcp --socket /tmp/sirius-video.sock` or `SIRIUS_VIDEO_SOCKET` to target a
+non-default daemon. Tools cover player state, opening local media, playback
+transport, seeking, volume, track and audio-device selection, media inspection,
+playlists, and read-only library listing. No library-file deletion, settings RPCs,
+playlist deletion, or raw RPC passthrough is exposed.
+
+The Pictor AppImage exposes the same server through its wrapper:
+
+```bash
+/path/to/Pictor-<version>.AppImage --mcp
+```
+
+The wrapper starts the bundled daemon first if needed, then runs the MCP
+server. The engine's `--mcp` mode itself never starts a daemon.
+
+See [docs/AGENT.md](docs/AGENT.md) for the MCP command, daemon requirement,
+tool list, path/URI and id semantics, playback behavior, and safety notes.
 
 ## Next
 

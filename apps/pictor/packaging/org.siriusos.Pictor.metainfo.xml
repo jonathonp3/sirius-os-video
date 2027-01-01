@@ -18,6 +18,9 @@
     <category>Player</category>
   </categories>
   <releases>
+    <release version="0.8.23" date="2027-01-02">
+      <description><p>Add the headless MCP stdio bridge to the bundled video engine and expose it through the Pictor AppImage. Agents can inspect and control playback, tracks, audio devices, media info, playlists, and the read-only library while the daemon is running.</p></description>
+    </release>
     <release version="0.8.22" date="2026-12-31">
       <description><p>Fix playback after seeking backward from the end of a video. Clear the cached end-of-stream state and any queued EOS messages so seeking resumes playback instead of treating it as still ended or auto-advancing the queue.</p></description>
     </release>
